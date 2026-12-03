@@ -13,6 +13,7 @@
  * token), --app (metrics keeps only lines with that app label). probe and metrics find the URL in the running
  * service's `listening` line, so they reach the port this start used. Paths, relative to the working directory: tmp/<name>.pid, var/log/<name>.stdout|.stderr (appended),
  * var/log/<name>.build (last build). */
+import { DSON } from "defuss-dson";
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
@@ -34,6 +35,8 @@ const { values: flags, positionals } = import.meta.main
         path: { type: "string", default: "/readyz" },
         "key-env": { type: "string" },
         app: { type: "string" },
+        email: { type: "string" },
+        apps: { type: "string" },
       },
     })
   : { values: { name: "service", lines: "50", format: "json", "ready-ms": "10000" } as Record<string, string | undefined>, positionals: [] };
@@ -246,36 +249,64 @@ async function probe() {
 /** A defuss-backplane bot key starts with defuss-auth's `dfa_` and travels as `ApiKey`; the root key as a bearer token. */
 const scheme = (key: string) => (key.startsWith("dfa_") ? "ApiKey " : "Bearer ") + key;
 
-/** Creates the bot user of --app on the running daemon with the root key from .env (--key-env), and prints it once as
- * JSON with its key. The key reaches only that app, so each app service gets its own. Exits 1 on any failure. */
-async function bot() {
+/** Calls one RPC method of the running daemon with the key named by --key-env (API_KEY by default) from .env. It
+ * returns the result, or a report to print when the call failed. */
+async function callDaemon(className: string, methodName: string, args: unknown[]): Promise<{ value: unknown } | { report: Report }> {
   const at = running();
-  if ("report" in at) return (print(at.report), 1);
-  const app = flags.app;
-  if (!app) return (print({ service: name, state: "running", ok: false, error: "APP is required", fix: "make bot APP=<app name>" }), 1);
+  if ("report" in at) return { report: at.report };
   const keyName = flags["key-env"] ?? "API_KEY";
   const key = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8"))[keyName] : undefined;
-  if (!key) return (print({ service: name, state: "running", ok: false, error: keyName + " is not set in .env", fix: "make env" }), 1);
-  // Plain JSON: the daemon reads DSON first and JSON second, and a bot is plain JSON both ways.
+  if (!key) return { report: { service: name, state: "running", ok: false, error: keyName + " is not set in .env", fix: "make env" } };
+  // Plain JSON arguments, which the daemon reads after DSON fails; the daemon answers in DSON.
   const response = await fetch(at.url + "/rpc", {
     method: "POST",
     headers: { Authorization: scheme(key), "content-type": "application/json" },
-    body: JSON.stringify({ className: "bots", methodName: "create", args: [{ name: app, apps: [app] }] }),
+    body: JSON.stringify({ className, methodName, args }),
     signal: AbortSignal.timeout(10000),
   }).catch((error: Error) => error);
-  if (response instanceof Error) return (print({ service: name, state: "running", ok: false, error: response.message }), 1);
+  if (response instanceof Error) return { report: { service: name, state: "running", ok: false, error: response.message } };
   const body = await response.text();
-  if (!response.ok) {
-    let fault: { code?: string; error?: string } = {};
-    try {
-      fault = JSON.parse(body);
-    } catch {
-      fault = { error: body.slice(0, 200) };
-    }
-    const fix = fault.code === "UNAVAILABLE" ? "set BACKPLANE_AUTH_MASTER_KEY in .env (make env writes one), then make restart" : undefined;
-    return (print({ service: name, state: "running", ok: false, status: response.status, ...fault, ...(fix ? { fix } : {}) }), 1);
+  if (response.ok) return { value: DSON.parse(body) };
+  let fault: { code?: string; error?: string } = {};
+  try {
+    fault = JSON.parse(body);
+  } catch {
+    fault = { error: body.slice(0, 200) };
   }
-  print({ service: name, state: "running", ok: true, ...JSON.parse(body) });
+  const fix = fault.code === "UNAVAILABLE" ? "set BACKPLANE_AUTH_MASTER_KEY in .env (make env writes one), then make restart" : undefined;
+  return { report: { service: name, state: "running", ok: false, status: response.status, ...fault, ...(fix ? { fix } : {}) } };
+}
+
+/** Creates the bot user of --app on the running daemon with the root key from .env (--key-env), and prints it once as
+ * JSON with its key. The key reaches only that app, so each app service gets its own. Exits 1 on any failure. */
+async function bot() {
+  const app = flags.app;
+  if (!app) return (print({ service: name, state: "running", ok: false, error: "APP is required", fix: "make bot APP=<app name>" }), 1);
+  const created = await callDaemon("bots", "create", [{ name: app, apps: [app] }]);
+  if ("report" in created) return (print(created.report), 1);
+  print({ service: name, state: "running", ok: true, ...(created.value as object) });
+  return 0;
+}
+
+/** Gives --email a sign-in to the admin UI with the password on stdin, so it shows in no process list or history. A
+ * new email becomes an admin user reaching --apps (comma-separated), or everything without them; a known one keeps
+ * its access and gets the new password, which is how a lost password is reset. Exits 1 on any failure. */
+async function admin() {
+  const email = flags.email;
+  const fail = (error: string, fix: string) => (print({ service: name, state: "running", ok: false, error, fix }), 1);
+  if (!email) return fail("EMAIL is required", "make admin EMAIL=<email> [APPS=a,b] < password.txt");
+  const password = readFileSync(0, "utf8").replace(/\r?\n$/, "");
+  if (!password) return fail("The password is read from stdin and was empty", "make admin EMAIL=" + email + " < password.txt");
+  const listed = await callDaemon("admins", "list", []);
+  if ("report" in listed) return (print(listed.report), 1);
+  const known = (listed.value as { id: string; email: string }[]).find((a) => a.email === email);
+  const apps = (flags.apps ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+  const done = known
+    ? await callDaemon("admins", "setPassword", [known.id, password])
+    : await callDaemon("admins", "create", [{ email, password, ...(apps.length ? { apps } : { admin: true }) }]);
+  if ("report" in done) return (print(done.report), 1);
+  const after = known ?? (done.value as object);
+  print({ service: name, state: "running", ok: true, created: !known, ...after });
   return 0;
 }
 
@@ -313,6 +344,7 @@ const verbs: Record<string, () => number | Promise<number>> = {
   probe,
   metrics,
   bot,
+  admin,
 };
 if (import.meta.main) {
   const verb = verbs[positionals[0] ?? ""];

@@ -13,7 +13,7 @@
     "test": "bun test ./tests"
   },
   "dependencies": {
-    "defuss-auth": "0.2.0",
+    "defuss-auth": "0.3.0",
     "defuss-backplane": "file:./deps/defuss-backplane",
     "defuss-dom-router": "0.1.1",
     "defuss-i18n": "0.2.0",
@@ -24,6 +24,7 @@
     "defuss-rpc": "4.5.0",
     "defuss-serve": "0.5.0",
     "defuss-shadcn": "0.10.2",
+    "defuss-store": "0.1.0",
     "lucide": "1.79.0"
   },
   "devDependencies": {

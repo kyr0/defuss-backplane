@@ -12,7 +12,9 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { connectBackplane } from "defuss-backplane/client";
 import { bigScenario, type Transfer } from "./big.ts";
 import { cacheScenario } from "./cache.ts";
+import { catalogScenario } from "./catalog.ts";
 import { dbScenario } from "./db.ts";
+import { explorerScenario } from "./explorer.ts";
 import { httpScenario } from "./http.ts";
 import { logsScenario } from "./logs.ts";
 import { authScenario } from "./auth.ts";
@@ -35,7 +37,14 @@ const { values: flags } = parseArgs({
     video: { type: "string", default: "input/video.webm" },
   },
 });
-const scenarios: Record<string, (ctx: Ctx) => Promise<void>> = { cache: cacheScenario, db: dbScenario, logs: logsScenario, scheduler: schedulerScenario, vfs: vfsScenario };
+const scenarios: Record<string, (ctx: Ctx) => Promise<void>> = {
+  cache: cacheScenario,
+  db: dbScenario,
+  logs: logsScenario,
+  scheduler: schedulerScenario,
+  vfs: vfsScenario,
+  catalog: catalogScenario,
+};
 const only = flags.only ? flags.only.split(",") : null;
 const selected = only ? only.filter((n) => n in scenarios) : Object.keys(scenarios);
 
@@ -73,6 +82,9 @@ try {
       run: flags.run,
       tool: mcpTool(agent),
     });
+  // The console's explorer and app lifecycle are RPC-only, as plain defuss-rpc calls, so they run once.
+  if (!only || only.includes("explorer"))
+    await explorerScenario(context("explorer", { ops: rpc, rpc, own: own.rpc, callbacks, app: flags.app, tenant: flags.tenant, bucket: `explorer-${flags.run}` }, "rpc"), flags.run);
   if (!only || only.includes("big")) {
     const ctx = context("big", { ops: rpc, rpc, own: own.rpc, callbacks, app: flags.app, tenant: flags.tenant, bucket: `big-${flags.run}` }, "http");
     await bigScenario(ctx, transports[1], http, Number(flags["big-mib"]), flags.pid ? Number(flags.pid) : undefined, transfers);

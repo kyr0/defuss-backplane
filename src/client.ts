@@ -5,8 +5,8 @@
 import { createRpcContext } from "defuss-rpc/client";
 import { proxyPlugin } from "defuss-serve/plugins";
 import type { Document, NewDocument } from "defuss-db";
-import type { CacheResult } from "./cache.js";
-import type { InputRow, Query, Row } from "./db.js";
+import type { CacheResult } from "./cache/cache.js";
+import type { DbSchema, InputRow, MongoFind, Query, Row } from "./db/db.js";
 import type {
   VfsDownload,
   VfsHead,
@@ -15,29 +15,34 @@ import type {
   VfsPage,
   VfsRange,
   VfsRead,
-} from "./vfs.js";
+} from "./vfs/vfs.js";
 import type { Queue } from "defuss-scheduler";
 import type { LogRecord } from "defuss-logs";
-import type { LogEntry, LogPage, LogReadRequest } from "./logs.js";
-import { settings } from "./config.js";
+import type { LogEntry, LogPage, LogReadRequest } from "./logs/logs.js";
+import { settings } from "./core/config.js";
 
-import { BackplaneError, statuses, type ErrorCode } from "./errors.js";
+import { BackplaneError, statuses, type ErrorCode } from "./core/errors.js";
 import type { BackplaneApi } from "./api.js";
-import type { Registration } from "./auth.js";
-import type { NewBot } from "./bots.js";
+import type { NameRequest, Service } from "./catalog/catalog.js";
+import type { Registration } from "./auth/auth.js";
+import type { NewBot } from "./auth/bots.js";
+import type { Access, NewAdmin } from "./auth/admins.js";
 import type {
   CacheWriteOptions,
   Versioned,
   WriteOptions,
-} from "./revisions.js";
+} from "./core/revisions.js";
 export { BackplaneError };
 export type { BackplaneApi } from "./api.js";
-export type { AuthMode, Member, NewApiKey, Registration } from "./auth.js";
-export type { Bot, NewBot } from "./bots.js";
-export type { CallbackCall } from "./callbacks.js";
+export type { Member, NewApiKey, Registration } from "./auth/auth.js";
+export type { Bot, NewBot } from "./auth/bots.js";
+export type { Access, Admin, Me, NewAdmin } from "./auth/admins.js";
+export type { CacheList } from "./cache/cache.js";
+export type { NamePage, NameRequest, Service } from "./catalog/catalog.js";
+export type { CallbackCall } from "./scheduler/callbacks.js";
 export type { HostPrincipal } from "defuss-auth/host";
 export type { ErrorCode, CacheWriteOptions, Versioned, WriteOptions };
-export type { Scope } from "./scope.js";
+export type { Scope } from "./core/scope.js";
 export type {
   Change,
   Claim,
@@ -52,10 +57,10 @@ export type {
   Run,
   Schedule,
 } from "defuss-scheduler";
-export type { CacheResult } from "./cache.js";
-export type { LogEntry, LogPage, LogReadRequest, LogScope } from "./logs.js";
+export type { CacheResult } from "./cache/cache.js";
+export type { LogEntry, LogPage, LogReadRequest, LogScope } from "./logs/logs.js";
 export type { LogLevel, LogRecord } from "defuss-logs";
-export type { Row, InputRow, Query } from "./db.js";
+export type { Row, InputRow, Query, MongoFind, DbSchema } from "./db/db.js";
 export type {
   VfsDownload,
   VfsHead,
@@ -64,7 +69,7 @@ export type {
   VfsPage,
   VfsRange,
   VfsRead,
-} from "./vfs.js";
+} from "./vfs/vfs.js";
 /** Upload sources. An async iterable such as a Node.js file stream becomes a web stream before `fetch` sends it.
  * VERIFIED by the packed consumer's type check: with the default DOM library, the stream from `Readable.toWeb` is not
  * assignable to the global `ReadableStream`, while every Node.js readable is an async iterable. */
@@ -182,8 +187,8 @@ export async function connectBackplane(options: {
       /** Whether auth is on and how the app registered, for debugging; it answers while auth is off. */
       status: () => run(rpc.auth.status({ app })),
       /** A defuss-serve plugin for the app's own listener that forwards its browser's `/auth/*` to this daemon, with
-       * this connection's key in `X-Backplane-Key`. It mounts at `/auth` only, because the refresh cookie's path is
-       * `/auth`. */
+       * this connection's key in `X-Backplane-Key`. It mounts at `/auth`, the prefix under which the daemon serves each
+       * app's sign-in routes. */
       proxy: () => proxyPlugin("/auth", `${base}/apps/${encodeURIComponent(app)}/auth`, { headers: { "X-Backplane-Key": apiKey }, name: "backplane-auth" }),
     },
     /** The backplane's bot users, for the root key or an admin bot. */
@@ -193,13 +198,48 @@ export async function connectBackplane(options: {
       rotate: (id: string) => run(rpc.bots.rotate(id)),
       revoke: (id: string) => run(rpc.bots.revoke(id)),
     },
+    /** The people who sign in to the admin UI at /admin. Managing them needs the root key or an admin. */
+    admins: {
+      create: (admin: NewAdmin) => run(rpc.admins.create(admin)),
+      list: () => run(rpc.admins.list()),
+      setAccess: (id: string, access: Access) => run(rpc.admins.setAccess(id, access)),
+      setPassword: (id: string, password: string) => run(rpc.admins.setPassword(id, password)),
+      remove: (id: string) => run(rpc.admins.remove(id)),
+    },
+    /** What this client's key stands for. */
+    account: {
+      /** Who the key belongs to and what its claims reach. */
+      me: () => run(rpc.account.me()),
+      /** The apps the key reaches that the daemon knows of. */
+      apps: () => run(rpc.account.apps()),
+    },
+    /** The names the daemon holds data under, a page at a time; pass `next` as `after` for the next page. */
+    catalog: {
+      /** Every app with data that this key may use. */
+      apps: (page?: NameRequest) => run(rpc.catalog.apps(page)),
+      /** This app's tenants with data. */
+      tenants: (page?: NameRequest) => run(rpc.catalog.tenants({ app }, page)),
+      /** A tenant's buckets of one service. */
+      buckets: (tenant: string, service: Service, page?: NameRequest) =>
+        run(rpc.catalog.buckets({ app, tenant }, { service, ...page })),
+    },
     /** The scheduled call a callback's `X-Backplane-Callback` token belongs to, while that call runs. */
     callbacks: {
       verify: (token: string) => run(rpc.callbacks.verify(token)),
     },
+    /** Tenants of this app. Every tenant mirrors the structure of the tenant `default`: its collections, buckets and
+     * CRON schedules, never its data. */
+    tenants: {
+      /** Creates a tenant with default's structure; fails ALREADY_EXISTS for a known one. */
+      create: (tenant: string) => run(rpc.tenants.create({ app, tenant })),
+      /** Renames a tenant with all its data (root key or admin); agents' keys are re-issued and returned once. */
+      rename: (tenant: string, to: string) => run(rpc.tenants.rename({ app, tenant }, to)),
+    },
     tenant(tenant: string) {
       const members = { app, tenant };
       return {
+        /** This tenant's structure against default's: inherited elements, departures and collisions. */
+        structure: () => run(rpc.structure.status({ app, tenant })),
         /** This tenant's log of the app. */
         logs: () => logs(tenant),
         /** The app's users and API keys in this tenant. */
@@ -225,6 +265,8 @@ export async function connectBackplane(options: {
             set: (key: string, value: unknown, ttlMs?: number | CacheWriteOptions) =>
               run(rpc.cache.set(scope, key, value, ttlMs)),
             delete: (key: string, options?: WriteOptions) => run(rpc.cache.delete(scope, key, options)),
+            /** The live keys with their expiry, a page at a time. */
+            list: (page?: { prefix?: string; after?: string; limit?: number }) => run(rpc.cache.list(scope, page)),
           };
         },
         db<T extends Document = Row>(bucket: string) {
@@ -239,6 +281,14 @@ export async function connectBackplane(options: {
               run(rpc.db.update(scope, id, patch, options)),
             delete: (id: T["id"], options?: WriteOptions) => run(rpc.db.delete(scope, id, options)),
             query: (request: Query = {}) => run(rpc.db.query(scope, request)) as Promise<{ rows: Partial<T>[] }>,
+            /** How many documents match the filters. */
+            count: (request: Pick<Query, "filters"> & Pick<MongoFind, "filter"> = {}) => run(rpc.db.count(scope, request)),
+            /** A Mongo-style find: filter, sort and projection as documents or their shell / Extended JSON text. */
+            find: (request: MongoFind = {}) => run(rpc.db.find(scope, request)) as Promise<{ rows: Partial<T>[] }>,
+            /** Puts `doc` in place of the stored document, so fields it lacks are gone. */
+            replace: (id: T["id"], doc: Omit<T, "id">, options?: WriteOptions) => run(rpc.db.replace(scope, id, doc as Record<string, unknown>, options)),
+            /** The collection's JSON Schema, inferred from up to `sample` documents spread over it. */
+            schema: (request: { sample?: number } = {}) => run(rpc.db.schema(scope, request)) as Promise<DbSchema>,
           };
         },
         /** One scheduler queue. It is also a defuss-scheduler WorkerPort, so `startWorker` accepts it, in this process

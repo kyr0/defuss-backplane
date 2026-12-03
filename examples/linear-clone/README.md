@@ -38,9 +38,8 @@ Bun reads `.env` for the app and for `make metrics`. The app checks every value 
 | `PORT` | 43180 | The app's listener on 127.0.0.1. |
 | `BACKPLANE_PORT` | 43127 | The [defuss-backplane](https://github.com/kyr0/defuss-backplane) daemon on 127.0.0.1. |
 | `BACKPLANE_API_KEY` | required | The app's bot key from `make bot`, or the daemon's root `API_KEY`. In `.env`, write a key with `$` or `#` in double quotes and each `$` as `\$`. |
-| `WORKSPACE` | `vector` | The backplane tenant that holds the workspace and that its people sign in to: 1 to 48 letters, digits, `-` and `_`. |
+| `WORKSPACE` | `default` | The backplane tenant that holds the workspace and that its people sign in to: 1 to 48 letters, digits, `-` and `_`. |
 | `PUBLIC_ORIGIN` | `http://127.0.0.1:<PORT>` | The origin the browser loads the app from. Sign-in accepts writes from it only. |
-| `AUTH_MODE` | `cookie` | `cookie` keeps the refresh token in an HttpOnly cookie, so a reload stays signed in. `token` gives it to the page, for WebKit over plain HTTP, which drops the Secure cookie; a reload then signs in again. |
 | `AGENT_API_KEY` | empty | An agent's key for `make mcp-config`. The app does not read it. |
 | `TIME_ZONE` | `UTC` | The IANA time zone whose calendar decides today, due dates and cycle days. |
 | `DIGEST_CRON` | `0 9 * * *` | When the backplane calls the due digest, as cron in `TIME_ZONE`. |

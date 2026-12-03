@@ -56,7 +56,7 @@ afterAll(async () => {
 describe("RPC", () => {
   test("Workspace.bootstrap returns the directory, the viewer and today", async () => {
     const boot = await rpc.Workspace.bootstrap();
-    expect(boot).toMatchObject({ workspace: "vector", viewer: "aron", timeZone: "Europe/Berlin", today: "2026-10-03" });
+    expect(boot).toMatchObject({ workspace: "default", viewer: "aron", timeZone: "Europe/Berlin", today: "2026-10-03" });
     expect([boot.people.length, boot.teams.length, boot.projects.length, boot.cycles.length]).toEqual([6, 1, 5, 1]);
   });
 

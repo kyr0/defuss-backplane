@@ -22,7 +22,7 @@ async function fresh() {
 
 beforeAll(async () => {
   daemon = await startDaemon();
-  ws = await open("vector");
+  ws = await open("default");
 });
 afterAll(async () => {
   await ws?.close();

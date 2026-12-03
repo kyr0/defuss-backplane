@@ -62,7 +62,8 @@ Lucide icons are imported one by one and rendered as SVG by the same components.
 - A signed-in account acts as the workspace person whose `subject` it is, and an account no person links to gets 403. Writes record that person as their actor.
 - The app holds its own bot key, which reaches only this app in the backplane, never the root key. The key never reaches the browser.
 - `Jobs` admits only a callback whose `X-Backplane-Callback` token the backplane's `callbacks.verify` confirms for this app and workspace, while the call runs. A signed-in person cannot call it, and MCP does not list it.
-- The browser talks to its own origin only: `/auth/*` is forwarded to the backplane with the app's key, so the refresh cookie stays on the app's origin and the page needs no CORS. Sign-in writes need the `PUBLIC_ORIGIN` and the CSRF field defuss-auth checks.
+- The browser talks to its own origin only: `/auth/*` is forwarded to the backplane with the app's key, so the page needs no CORS. Sign-in writes need the `PUBLIC_ORIGIN`.
+- The page keeps its refresh token in a defuss-store store persisted to localStorage (`src/web/session.ts`), so a reload and a second tab resume the session in every browser. VERIFIED: `scripts/e2e.ts` in Chromium, Firefox and WebKit. Why not an HttpOnly cookie: defuss-auth 0.3.0 removed cookie mode, which needed HTTPS in WebKit. VERIFIED: `src/server/server.ts` sets no Content-Security-Policy, so any script on the page can read the token.
 - Uploads are checked before the first byte arrives: the issue must exist, the file name must be valid and the announced size must be at most 25 MiB, else the server answers 403.
 - VERIFIED: MCP answers 403 to every request with an `Origin` header ([defuss-mcp](https://github.com/kyr0/defuss-mcp)'s check with `allowedOrigins: []`), so a web page cannot drive the tools through a visitor's browser.
 

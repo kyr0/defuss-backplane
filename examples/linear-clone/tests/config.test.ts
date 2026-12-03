@@ -9,9 +9,8 @@ test("only the bot key is required; every other key has a default", () => {
     port: 43180,
     backplanePort: 43127,
     backplaneApiKey: "bot-key",
-    workspace: "vector",
+    workspace: "default",
     publicOrigin: "http://127.0.0.1:43180",
-    authMode: "cookie",
     timeZone: "UTC",
     digestCron: "0 9 * * *",
     rolloverCron: "0 0 * * 1",
@@ -27,7 +26,6 @@ test("the keys of .env.example, filled in, configure the service", () => {
   );
   expect(Object.keys(example).sort()).toEqual([
     "AGENT_API_KEY",
-    "AUTH_MODE",
     "BACKPLANE_API_KEY",
     "BACKPLANE_PORT",
     "DIGEST_CRON",
@@ -43,7 +41,6 @@ test("the keys of .env.example, filled in, configure the service", () => {
     PORT: "8080",
     WORKSPACE: "cafe-ops",
     PUBLIC_ORIGIN: "https://tracker.example",
-    AUTH_MODE: "token",
     TIME_ZONE: "Europe/Berlin",
   });
   expect(config).toMatchObject({
@@ -51,17 +48,15 @@ test("the keys of .env.example, filled in, configure the service", () => {
     backplanePort: 43127,
     workspace: "cafe-ops",
     publicOrigin: "https://tracker.example",
-    authMode: "token",
     timeZone: "Europe/Berlin",
   });
 });
 
 test("an empty key takes its default, as a copied .env.example leaves them", () => {
-  expect(loadConfig({ ...key, PORT: "", WORKSPACE: "", PUBLIC_ORIGIN: "", AUTH_MODE: "" })).toMatchObject({
+  expect(loadConfig({ ...key, PORT: "", WORKSPACE: "", PUBLIC_ORIGIN: "" })).toMatchObject({
     port: 43180,
-    workspace: "vector",
+    workspace: "default",
     publicOrigin: "http://127.0.0.1:43180",
-    authMode: "cookie",
   });
 });
 
@@ -76,7 +71,6 @@ test.each([
   [{ WORKSPACE: "Café Ops" }, "WORKSPACE must have 1 to 48 letters, digits, - and _"],
   [{ WORKSPACE: "w".repeat(49) }, "WORKSPACE must have 1 to 48 letters, digits, - and _"],
   [{ PUBLIC_ORIGIN: "https://tracker.example/app" }, "PUBLIC_ORIGIN must be an origin"],
-  [{ AUTH_MODE: "session" }, "AUTH_MODE must be cookie or token"],
   [{ TIME_ZONE: "Mars/Olympus" }, "TIME_ZONE must be an IANA time zone such as Europe/Berlin"],
   [{ DIGEST_CRON: "daily" }, "DIGEST_CRON must be a cron expression of 5 or 6 fields"],
   [{ ROLLOVER_CRON: "0 0 * *" }, "ROLLOVER_CRON must be a cron expression of 5 or 6 fields"],

@@ -7,16 +7,16 @@ FORMAT ?= json
 export RUN
 # The CLI loads .env itself under both runtimes, preserving literal key characters.
 
-.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify logs mcp-config fixtures e2e-live env health healthz results
+.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify logs mcp-config fixtures e2e-live env health healthz results bot admin
 .DEFAULT_GOAL := help
 
 help: ## list the verbs with their usage (default goal)
 	@awk -F':.*## ' '/^[a-zA-Z0-9_ -]+:.*## /{printf "  %-12s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
 
-setup: ## install locked development dependencies (mise supplies pinned runtimes), Chromium and a missing .env
+setup: ## install locked development dependencies (mise supplies pinned runtimes), Chromium, Firefox, WebKit and a missing .env
 	@if command -v mise >/dev/null 2>&1; then mise install; fi
 	bun install --frozen-lockfile
-	./node_modules/.bin/playwright-core install chromium
+	./node_modules/.bin/playwright-core install chromium firefox webkit
 	@$(MAKE) -s env
 
 build: ## build the ESM package, types and executable
@@ -76,6 +76,9 @@ metrics: ## the running daemon's Prometheus scrape, with the bot key from .env; 
 bot: ## create the bot user of APP=<name> on the running daemon with the root key from .env; prints its key once as JSON
 	@$(SERVICE) --key-env API_KEY --app "$(APP)" bot
 
+admin: ## give EMAIL=<email> a sign-in to /admin, password on stdin; APPS=a,b limits a new admin to those apps; a known email gets the new password
+	@$(SERVICE) --key-env API_KEY --email "$(EMAIL)" --apps "$(APPS)" admin
+
 results: ## show the last package verification results
 	@cat output/e2e.json
 
@@ -96,8 +99,9 @@ pack: build ## pack an installable release into output/
 	@mkdir -p output
 	bun pm pack --destination output
 
-e2e: pack ## install and exercise the tarball under Node.js and Bun
+e2e: pack ## install and exercise the tarball under Node.js and Bun, then admin/Makefile's verbs in Chromium
 	node scripts/e2e.ts
+	node scripts/e2e-admin-start.ts
 
 # The deep suite against the daemon `make start` runs, through the client config `make mcp-config` wrote. It writes
 # only to the tenant _e2e_test_backplane of the app deep-e2e, in buckets named after the run.

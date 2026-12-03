@@ -54,7 +54,7 @@ test("the service starts, serves, and exits with 0 on SIGTERM", async () => {
     if (done) throw new Error("exited: " + (await new Response(child.stderr).text()));
     out += new TextDecoder().decode(value);
   }
-  expect(out).toContain(" INFO workspace seeded workspace=vector");
+  expect(out).toContain(" INFO workspace seeded workspace=default");
   expect((await fetch("http://127.0.0.1:" + port + "/rpc/schema")).ok).toBe(true);
   child.kill("SIGTERM");
   expect(await child.exited).toBe(0);

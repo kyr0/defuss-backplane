@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { openDatabase } from "defuss-db";
 import { openDbsonl } from "defuss-dbsonl";
 import { createFileBackend } from "defuss-dbsonl/server";
-import { component } from "../src/scope.js";
-import { createServices } from "../src/services.js";
+import { component } from "../src/core/scope.js";
+import { createServices } from "../src/daemon/services.js";
 
 const scope = { app: "shop", tenant: "acme", bucket: "orders" };
 test("cold misses and failed compare-and-set leave the filesystem empty; broken stores report errors", async () => {

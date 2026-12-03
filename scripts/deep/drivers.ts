@@ -42,6 +42,7 @@ export interface Ops {
     getVersioned(key: string): Promise<Any>;
     set(key: string, value: unknown, options?: { ttlMs?: number; ifRevision?: string | null }): Promise<boolean>;
     delete(key: string, options?: WriteOptions): Promise<boolean>;
+    list(page?: Any): Promise<{ entries: Any[]; next: string | null }>;
   };
   db(bucket: string): {
     insert(document: Any, options?: { ifRevision?: null }): Promise<unknown>;
@@ -50,13 +51,25 @@ export interface Ops {
     update(id: unknown, patch: Any, options?: WriteOptions): Promise<boolean>;
     delete(id: unknown, options?: WriteOptions): Promise<boolean>;
     query(request?: Any): Promise<{ rows: Any[] }>;
+    count(request?: Any): Promise<{ count: number }>;
+    find(request?: Any): Promise<{ rows: Any[] }>;
+    replace(id: unknown, document: Any, options?: WriteOptions): Promise<boolean>;
+    schema(request?: Any): Promise<Any>;
   };
   vfs(bucket: string): {
     put(key: string, data: string | Uint8Array, options?: WriteOptions): Promise<Any>;
     get(key: string, range?: { offset?: number; length?: number }): Promise<Any>;
     head(key: string): Promise<Any>;
-    list(request?: Any): Promise<{ objects: Any[]; nextAfter: string | null }>;
+    list(request?: Any): Promise<{ objects: Any[]; nextAfter: string | null; prefixes?: string[] }>;
     delete(key: string, options?: WriteOptions): Promise<boolean>;
+  };
+  /** The names that hold data: the apps, an app's tenants, a tenant's buckets of one service. */
+  catalog(): {
+    apps(page?: Any): Promise<{ names: string[]; next: string | null }>;
+    tenants(page?: Any): Promise<{ names: string[]; next: string | null }>;
+    buckets(tenant: string, service: string, page?: Any): Promise<{ names: string[]; next: string | null }>;
+    /** A tenant's structure against its app's default tenant. */
+    structure(tenant: string): Promise<Any>;
   };
   /** The tenant's log, or the app's own with `tenant` false. */
   logs(tenant?: boolean): {
@@ -110,6 +123,8 @@ export function rpcOps(client: Awaited<ReturnType<typeof connectBackplane>>, ten
     vfs: (b) => recorded("vfs", t.vfs(b)) as unknown as ReturnType<Ops["vfs"]>,
     logs: (ofTenant = true) => recorded("logs", ofTenant ? t.logs() : client.logs()) as unknown as ReturnType<Ops["logs"]>,
     scheduler: (b) => recorded("scheduler", t.scheduler(b)) as unknown as ReturnType<Ops["scheduler"]>,
+    catalog: () =>
+      ({ ...recorded("catalog", client.catalog), structure: (of: string) => client.tenant(of).structure() }) as unknown as ReturnType<Ops["catalog"]>,
   };
 }
 
@@ -151,6 +166,7 @@ export function mcpOps(agent: Client, app: string, tenant: string): Ops {
         getVersioned: async (key) => (await dson("cache.getVersioned", { scope, key })) as Any,
         set: async (key, value, o) => (await tool("cache.set", { scope, key, value, ...opts(o) })) as boolean,
         delete: async (key, o) => (await tool("cache.delete", { scope, key, ...opts(o) })) as boolean,
+        list: async (page) => (await dson("cache.list", { scope, ...(page ? { page } : {}) })) as { entries: Any[]; next: string | null },
       };
     },
     db(bucket) {
@@ -163,6 +179,10 @@ export function mcpOps(agent: Client, app: string, tenant: string): Ops {
         update: async (id, patch, o) => (await tool("db.update", { scope, id: bigTag(id), patch, ...opts(o) })) as boolean,
         delete: async (id, o) => (await tool("db.delete", { scope, id: bigTag(id), ...opts(o) })) as boolean,
         query: async (request) => (await dson("db.query", { scope, ...(request ? { request } : {}) })) as { rows: Any[] },
+        count: async (request) => (await dson("db.count", { scope, ...(request ? { request } : {}) })) as { count: number },
+        find: async (request) => (await dson("db.find", { scope, ...(request ? { request } : {}) })) as { rows: Any[] },
+        replace: async (id, document, o) => (await tool("db.replace", { scope, id: bigTag(id), document, ...opts(o) })) as boolean,
+        schema: async (request) => (await dson("db.schema", { scope, ...(request ? { request } : {}) })) as Any,
       };
     },
     vfs(bucket) {
@@ -182,8 +202,18 @@ export function mcpOps(agent: Client, app: string, tenant: string): Ops {
           return { ...rest, value: new Uint8Array(Buffer.from(read.value as string, "base64")) };
         },
         head: async (key) => (await tool("vfs.head", { scope, key })) as Any,
-        list: async (request) => (await tool("vfs.list", { scope, ...(request ? { request } : {}) })) as { objects: Any[]; nextAfter: string | null },
+        list: async (request) =>
+          (await tool("vfs.list", { scope, ...(request ? { request } : {}) })) as { objects: Any[]; nextAfter: string | null; prefixes?: string[] },
         delete: async (key, o) => (await tool("vfs.delete", { scope, key, ...opts(o) })) as boolean,
+      };
+    },
+    catalog() {
+      const names = (r: unknown) => r as { names: string[]; next: string | null };
+      return {
+        apps: async (page) => names(await tool("catalog.apps", page ? { page } : {})),
+        tenants: async (page) => names(await tool("catalog.tenants", { scope: { app }, ...(page ? { page } : {}) })),
+        buckets: async (of, service, page) => names(await tool("catalog.buckets", { scope: { app, tenant: of }, request: { service, ...page } })),
+        structure: async (of) => (await tool("structure.status", { scope: { app, tenant: of } })) as Any,
       };
     },
     logs(ofTenant = true) {

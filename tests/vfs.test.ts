@@ -2,8 +2,8 @@ import { test, expect } from "bun:test";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createServices } from "../src/services.js";
-import { component } from "../src/scope.js";
+import { createServices } from "../src/daemon/services.js";
+import { component } from "../src/core/scope.js";
 
 const scope = { app: "shop", tenant: "acme", bucket: "media" };
 const code = (promise: Promise<unknown>) =>
@@ -202,6 +202,36 @@ test("a range read fails once a write replaces the object it started on", async 
     expect((await reader.read()).value).toEqual(bytes.subarray(1000, 1000 + 256 * 1024));
     await service.api.vfs.put(scope, "clip.bin", bytes);
     expect(await code(reader.read())).toBe("REVISION_CONFLICT");
+  } finally {
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a delimiter lists one folder level, each subfolder once, a page at a time", async () => {
+  const root = await mkdtemp(join(tmpdir(), "backplane-vfs-"));
+  const service = createServices(root);
+  const vfs = service.api.vfs;
+  try {
+    for (const key of ["a/1.txt", "a/2.txt", "a/deep/3.txt", "a0", "b/x/y.txt", "c.txt"]) await vfs.put(scope, key, "x");
+    const level = (r: { objects: { key: string }[]; prefixes?: string[] }) => [...(r.prefixes ?? []), ...r.objects.map((o) => o.key)].sort();
+    // The top level: two folders and two objects; a folder's nested keys never show.
+    const top = await vfs.list(scope, { delimiter: "/" });
+    expect(level(top)).toEqual(["a/", "a0", "b/", "c.txt"]);
+    expect(top.nextAfter).toBeNull();
+    expect(level(await vfs.list(scope, { prefix: "a/", delimiter: "/" }))).toEqual(["a/1.txt", "a/2.txt", "a/deep/"]);
+    // Pages of one entry walk the same level without repeating a folder.
+    const seen: string[] = [];
+    let after: string | null = null;
+    do {
+      const page: Awaited<ReturnType<typeof vfs.list>> = await vfs.list(scope, { delimiter: "/", limit: 1, after });
+      seen.push(...level(page));
+      after = page.nextAfter;
+    } while (after !== null);
+    expect(seen).toEqual(["a/", "a0", "b/", "c.txt"]);
+    // An absent volume lists an empty level; an unknown delimiter is refused.
+    expect(await vfs.list({ ...scope, bucket: "none" }, { delimiter: "/" })).toEqual({ objects: [], prefixes: [], nextAfter: null });
+    expect(await code(vfs.list(scope, { delimiter: "|" as "/" }))).toBe("INVALID_ARGUMENT");
   } finally {
     await service.close();
     await rm(root, { recursive: true, force: true });

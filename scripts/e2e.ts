@@ -38,7 +38,8 @@ const consumerScripts = [
   "consumer-auth.ts",
   "consumer-jobs.ts",
   "consumer-pool.ts",
-  ...["run", "drivers", "kit", "auth", "cache", "db", "logs", "scheduler", "vfs", "http", "big", "video"].map((m) => `deep/${m}.ts`),
+  "e2e-admin.ts",
+  ...["run", "drivers", "kit", "auth", "cache", "catalog", "db", "explorer", "logs", "scheduler", "vfs", "http", "big", "video"].map((m) => `deep/${m}.ts`),
 ];
 const bot = randomBytes(32).toString("hex");
 const masterKey = randomBytes(32).toString("base64url");
@@ -77,6 +78,12 @@ async function exitCode(child: ChildProcess): Promise<number | null> {
  * peer. VERIFIED: one daemon per phase on one disk root checks restart durability and cross-runtime reads together.
  * A scheduling phase runs only the scheduler consumer, under the peer runtime. */
 let daemons = 0;
+/** The browsers that drive the admin UI per phase: Chromium the whole journey and Firefox a smoke against the Node.js
+ * daemon, WebKit a smoke against the Bun daemon. */
+const ADMIN_BROWSERS: Record<string, string> = {
+  "node-first": "chromium,firefox",
+  "bun-second": "webkit",
+};
 async function runPhase(
   runtime: string,
   phase: string,
@@ -84,6 +91,7 @@ async function runPhase(
   scheduling = false,
 ) {
   const peer = runtime === "bun" ? "node" : "bun";
+  const ui = ADMIN_BROWSERS[phase];
   const child = spawn(runtime, [cli], {
     cwd: tmp,
     env: daemonEnv,
@@ -112,7 +120,7 @@ async function runPhase(
     const modules: { moduleName: string }[] = JSON.parse(schema.stdout);
     assert.deepEqual(
       modules.map((item) => item.moduleName).sort(),
-      ["auth", "bots", "cache", "callbacks", "db", "logs", "scheduler", "vfs"],
+      ["account", "admins", "apps", "auth", "bots", "cache", "callbacks", "catalog", "db", "explorer", "logs", "scheduler", "structure", "tenants", "vfs"],
     );
     if (scheduling) {
       const { stdout } = await exec(peer, ["consumer-scheduler.ts", phase], {
@@ -242,6 +250,11 @@ async function runPhase(
     // Jobs pulled by a Node.js and a Bun worker process with the app's bot key, with a hook per ending.
     const jobs = await exec(runtime, ["consumer-jobs.ts", phase], { cwd: tmp, env, timeout: 90000 });
     observed.push({ daemon: runtime, ...JSON.parse(jobs.stdout.trim().split("\n").at(-1) ?? "{}") });
+    // The admin UI the packed daemon serves, in real browsers.
+    if (ui) {
+      const admin = await exec("node", ["e2e-admin.ts", phase, ui, resolve("output")], { cwd: tmp, env, timeout: 600000 });
+      observed.push({ daemon: runtime, ...JSON.parse(admin.stdout.trim().split("\n").at(-1) ?? "{}") });
+    }
     // The deep suite once, against this Node.js daemon, whose pid bounds its memory during the 512 MiB transfer.
     if (phase === "node-first") {
       const deep = await exec(

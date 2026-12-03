@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** VERIFIED: Both runtimes use the same CLI and .env parsing boundary. The integration suite launches this built file under each runtime. */
 import { loadEnvFile } from "node:process";
-import { listen } from "./server.js";
-import { print } from "./log.js";
+import { listen } from "./daemon/server.js";
+import { print } from "./core/log.js";
 
 async function main() {
   try {

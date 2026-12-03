@@ -1,7 +1,7 @@
 /** VERIFIED: tests/api.test.ts, tests/auth.test.ts and tests/cli.test.ts. One defuss-serve listener on 127.0.0.1 serves
  * the built frontend, the defuss-rpc API at /rpc, the same API as MCP tools at /mcp, and sign-in at /auth, which the
- * backplane's auth proxy forwards. Why one listener: the browser calls its own origin, so it needs no CORS, the
- * refresh cookie stays on it, and defuss-serve's Host check covers every route. Every call but the backplane's
+ * backplane's auth proxy forwards. Why one listener: the browser calls its own origin, so it needs no CORS, and
+ * defuss-serve's Host check covers every route. Every call but the backplane's
  * callbacks runs as the person its credential signs in as (identity.ts). */
 import { createMcpApi } from "defuss-mcp";
 import { createMcpHttp } from "defuss-mcp/http";
@@ -48,7 +48,7 @@ export async function startServer(config: Config, options: { publicDir: string; 
   if (options.seed && (await ws.seed(options.seed))) log.info("workspace seeded", { workspace: config.workspace });
   try {
     // Registers sign-in with the backplane; a daemon without BACKPLANE_AUTH_MASTER_KEY answers UNAVAILABLE here.
-    await ws.members.configure({ origin: config.publicOrigin, mode: config.authMode });
+    await ws.members.configure({ origin: config.publicOrigin });
   } catch (error) {
     await ws.close();
     throw new Error("The backplane refused auth.configure: " + (error as Error).message);
@@ -134,7 +134,7 @@ export async function startServer(config: Config, options: { publicDir: string; 
   const session = {
     name: "session",
     routes: [{ path: "/session.json" }],
-    fetch: () => Response.json({ workspace: config.workspace, authMode: config.authMode }),
+    fetch: () => Response.json({ workspace: config.workspace }),
   };
   const tools = createMcpApi({ name: "linear-clone", version });
   await exposeRpc(tools, route, { codec: "json", include: (namespace) => namespace !== "Jobs" });
@@ -170,7 +170,7 @@ export async function startServer(config: Config, options: { publicDir: string; 
     await Promise.all([rpc.close(), mcp.close(), ws.close()]);
     throw error;
   }
-  log.info("listening", { url, workspace: config.workspace, origin: config.publicOrigin, auth: config.authMode });
+  log.info("listening", { url, workspace: config.workspace, origin: config.publicOrigin });
   return {
     url,
     port: server.port,

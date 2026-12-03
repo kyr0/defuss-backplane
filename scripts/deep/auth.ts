@@ -1,6 +1,7 @@
 /** VERIFIED: scripts/deep/run.ts runs it once per suite, over RPC, because MCP only reads auth and bot users. A bot
- * for the suite's app proxies a member's login through a defuss-serve listener in token mode, every `auth` and `bots`
- * method runs, the four inspection tools read the same state over MCP, and the scenario revokes what it made. Against
+ * for the suite's app proxies a member's login through a defuss-serve listener, every `auth` and `bots`
+ * method runs, the five inspection tools read the same state over MCP, a person signs in to the admin UI and calls
+ * /admin/rpc, and the scenario revokes what it made. Against
  * a daemon without BACKPLANE_AUTH_MASTER_KEY, such as a live one started without it, `auth.status` must say so and
  * every other method answer UNAVAILABLE instead. */
 import { createServer as probe } from "node:net";
@@ -38,6 +39,8 @@ export async function authScenario(
   const appAuth = recorded("auth", env.client.auth);
   const auth = recorded("auth", env.client.tenant(tenant).auth);
   const bots = recorded("bots", env.client.bots);
+  const admins = recorded("admins", env.client.admins);
+  const account = recorded("account", env.client.account);
   const off = await code(env.client.bots.list());
   if (off === "UNAVAILABLE") {
     await step("without a master key every auth and bots method answers UNAVAILABLE", async () => {
@@ -55,8 +58,16 @@ export async function authScenario(
         () => bots.list(),
         () => bots.rotate("none"),
         () => bots.revoke("none"),
+        () => admins.create({ email: "none@example.com", password: "none", admin: true }),
+        () => admins.list(),
+        () => admins.setAccess("none", { admin: true }),
+        () => admins.setPassword("none", "none"),
+        () => admins.remove("none"),
       ];
       for (const call of calls) await rejects(call(), "UNAVAILABLE", 503);
+      // Who the key is needs no auth: the root key, with no app of auth or bots known.
+      assert.equal((await account.me()).kind, "root");
+      assert.ok(Array.isArray(await account.apps()));
     });
     await step("without a master key auth.status says so over RPC and MCP, and the other inspection tools answer UNAVAILABLE", async () => {
       const off = { app, enabled: false, configured: false };
@@ -65,6 +76,7 @@ export async function authScenario(
       await rejects(env.tool("auth.members", { scope: { app, tenant }, page: { limit: 1, after: "none" } }), "UNAVAILABLE", 503);
       await rejects(env.tool("auth.listApiKeys", { scope: { app, tenant } }), "UNAVAILABLE", 503);
       await rejects(env.tool("bots.list", {}), "UNAVAILABLE", 503);
+      await rejects(env.tool("admins.list", {}), "UNAVAILABLE", 503);
     });
     return;
   }
@@ -82,13 +94,13 @@ export async function authScenario(
       body: JSON.stringify({ email, password: secret, tenantId: tenant }),
     });
   try {
-    await step("a bot for the app proxies its logins, and the app registers its auth in token mode", async () => {
+    await step("a bot for the app proxies its logins, and the app registers its auth", async () => {
       bot = await bots.create({ name: "deep " + env.run, apps: [app] });
       const port = await freePort();
       server = createServer({ host: "127.0.0.1", port, plugins: [(await connectBackplane({ app, apiKey: bot.key })).auth.proxy()] });
       await server.start();
       origin = "http://127.0.0.1:" + port;
-      assert.deepEqual(await appAuth.configure({ origin, mode: "token" }), { app, origin, mode: "token", changed: true });
+      assert.deepEqual(await appAuth.configure({ origin }), { app, origin, changed: true });
     });
     await step("a member logs in through the proxy, and authenticate names them in this tenant only", async () => {
       member = await auth.addMember({ email, password, claims: ["member"] });
@@ -101,7 +113,7 @@ export async function authScenario(
     });
     await step("agents read the registration and the members over MCP as over RPC, a page at a time", async () => {
       const status = await appAuth.status();
-      assert.deepEqual([status.enabled, status.configured, status.origin, status.mode], [true, true, origin, "token"]);
+      assert.deepEqual([status.enabled, status.configured, status.origin], [true, true, origin]);
       assert.deepEqual(await env.tool("auth.status", { scope: { app } }), status);
       const listed = (await auth.members({ limit: 500 })).items as { subjectId: string; claims: string[] }[];
       assert.deepEqual(listed.find((m) => m.subjectId === member!.subjectId)?.claims, ["member"]);
@@ -146,6 +158,33 @@ export async function authScenario(
     });
     await step("callbacks.verify refuses a token of no call in flight", async () => {
       await rejects(callbacks.verify("no-such-token"), "NOT_FOUND", 404);
+    });
+    await step("a person of the admin UI signs in at /admin/auth and reaches only the apps of their claims", async () => {
+      const person = await admins.create({ email: "admin-" + email, password, apps: [app] });
+      try {
+        assert.ok((await admins.list()).some((a: { id: string }) => a.id === person.id));
+        const viaMcp = (await env.tool("admins.list", {})) as { id: string; email: string }[];
+        assert.ok(viaMcp.some((a) => a.id === person.id) && !JSON.stringify(viaMcp).includes(password));
+        const ui = { origin: env.base, "content-type": "application/json" };
+        const signIn = (secret: string) =>
+          fetch(env.base + "/admin/auth/login", { method: "POST", headers: ui, body: JSON.stringify({ email: "admin-" + email, password: secret, tenantId: "_backplane" }) });
+        const signedIn = await signIn(password);
+        assert.equal(signedIn.status, 200);
+        const bearer = { ...ui, authorization: "Bearer " + ((await signedIn.json()) as { accessToken: string }).accessToken };
+        const call = (className: string, methodName: string, args: unknown[]) =>
+          fetch(env.base + "/admin/rpc", { method: "POST", headers: bearer, body: JSON.stringify({ className, methodName, args }) });
+        assert.equal((await call("cache", "get", [{ app, tenant, bucket }, "k"])).status, 200);
+        assert.equal((await call("cache", "get", [{ app: app + "-other", tenant, bucket }, "k"])).status, 403);
+        assert.equal((await call("bots", "list", [])).status, 403);
+        assert.equal((await account.me()).kind, "root");
+        assert.ok((await account.apps()).includes(app));
+        assert.deepEqual((await admins.setAccess(person.id, { apps: [app], admin: true })).admin, true);
+        await admins.setPassword(person.id, password + " admin");
+        assert.equal((await signIn(password)).status, 401);
+      } finally {
+        await admins.remove(person.id);
+      }
+      await rejects(admins.remove(person.id), "NOT_FOUND", 404);
     });
     await step("revoking the bot ends its key", async () => {
       const id = bot!.id;

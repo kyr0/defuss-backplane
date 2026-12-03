@@ -1,9 +1,10 @@
 import { test, expect } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "defuss-serve";
+import { createAuthHost } from "defuss-auth/host";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { BackplaneError, connectBackplane } from "../src/client.js";
 import { freePort, start } from "./daemon.js";
@@ -26,11 +27,11 @@ async function appProxy(app: string, key: string) {
   });
   await server.start();
   const origin = "http://127.0.0.1:" + port;
-  /** A cookie-mode write, as a page sends it: its Origin and the CSRF field. */
+  /** A write as a page sends it, with its Origin. */
   const post = (path: string, body: unknown) =>
     fetch(origin + "/auth" + path, {
       method: "POST",
-      headers: { "content-type": "application/json", origin, "x-defuss-csrf": "1" },
+      headers: { "content-type": "application/json", origin },
       body: JSON.stringify(body),
     });
   return { origin, post, stop: () => server.stop() };
@@ -41,8 +42,10 @@ test("an app's proxy logs a member in, and authenticate names them live, in thei
   const backplane = await connectBackplane({ app: "shop" });
   const proxy = await appProxy("shop", process.env.API_KEY!);
   try {
-    expect(await backplane.auth.configure({ origin: proxy.origin })).toMatchObject({ app: "shop", mode: "cookie", changed: true });
+    expect(await backplane.auth.configure({ origin: proxy.origin })).toEqual({ app: "shop", origin: proxy.origin, changed: true });
     expect((await backplane.auth.configure({ origin: proxy.origin })).changed).toBe(false);
+    // A caller written for cookie mode is refused, so it cannot believe the refresh token sits in a cookie.
+    expect(await fault(backplane.auth.configure({ origin: proxy.origin, mode: "cookie" } as never))).toBe("INVALID_ARGUMENT 400");
     // A new origin, as after a move to another port or domain, reopens the same authority.
     expect((await backplane.auth.configure({ origin: "https://shop.example" })).changed).toBe(true);
     expect((await backplane.auth.configure({ origin: proxy.origin })).changed).toBe(true);
@@ -51,8 +54,12 @@ test("an app's proxy logs a member in, and authenticate names them live, in thei
     expect(ada).toMatchObject({ email: "ada@example.com", claims: ["member"], created: true });
     const login = await proxy.post("/login", { email: "ada@example.com", password, tenantId: "acme" });
     expect(login.status).toBe(200);
-    expect(login.headers.get("set-cookie")).toContain("Path=/auth");
-    const { accessToken } = (await login.json()) as { accessToken: string };
+    // The refresh token comes in the body, for the page to keep, and no cookie is set.
+    expect(login.headers.get("set-cookie")).toBeNull();
+    const { accessToken, refreshToken } = (await login.json()) as { accessToken: string; refreshToken: string };
+    const refreshed = await proxy.post("/refresh", { refreshToken });
+    expect(refreshed.status).toBe(200);
+    expect(typeof ((await refreshed.json()) as { refreshToken?: unknown }).refreshToken).toBe("string");
     const bearer = "Bearer " + accessToken;
     expect(await acme.authenticate(bearer)).toMatchObject({ app: "shop", subjectId: ada.subjectId, tenantId: "acme", claims: ["member"], method: "jwt" });
     expect(await fault(backplane.tenant("other").auth.authenticate(bearer))).not.toBe("OK");
@@ -116,15 +123,19 @@ test("a restart reopens every registered app, so a proxied login works without c
     try {
       const backplane = await connectBackplane({ app: "shop" });
       origin = "http://127.0.0.1:" + (await freePort());
-      await backplane.auth.configure({ origin, mode: "token" });
+      await backplane.auth.configure({ origin });
       await backplane.tenant("acme").auth.addMember({ email: "eve@example.com", password });
     } finally {
       await first.stop();
     }
+    // A registration written before sign-in lost its modes still carries one; the daemon opens it by its origin.
+    const registry = join(await realpath(root), "auth", "apps.json");
+    const saved = JSON.parse(await readFile(registry, "utf8")) as Record<string, object>;
+    await writeFile(registry, JSON.stringify({ shop: { ...saved.shop, mode: "cookie" } }));
     const second = await start(env);
     const proxy = await appProxy("shop", process.env.API_KEY!);
     try {
-      // Token mode takes the registered origin too, so the page's Origin must be that one; this proxy runs elsewhere.
+      // A page's Origin must be the registered one; this proxy runs elsewhere.
       const login = await fetch(proxy.origin + "/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json", origin },
@@ -135,6 +146,39 @@ test("a restart reopens every registered app, so a proxied login works without c
     } finally {
       await proxy.stop();
       await second.stop();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("an authority made by 0.3.0 (defuss-auth's default tenant options) opens after an upgrade, and its members still sign in", async () => {
+  const root = await mkdtemp(join(tmpdir(), "backplane-auth-"));
+  const key = masterKey();
+  const origin = "http://127.0.0.1:" + (await freePort());
+  try {
+    // 0.3.0 opened each app with issuer and audience only, so defuss-auth's default tenant took in every new account.
+    const directory = join(await realpath(root), "auth");
+    const host = await createAuthHost({ directory, masterKey: new Uint8Array(Buffer.from(key, "base64url")) });
+    const made = await host.open("shop", { issuer: "urn:defuss-backplane:shop", audience: "shop" });
+    await made.createTenant({ id: "acme" });
+    const eve = await made.createUser({ email: "eve@example.com", password });
+    await made.setClaims(eve.id, "acme", ["member"]);
+    await host.closeAll();
+    await writeFile(join(directory, "apps.json"), JSON.stringify({ shop: { origin } }));
+    const daemon = await start({ BACKPLANE_AUTH_MASTER_KEY: key, BACKPLANE_DATA_DIR: root });
+    const proxy = await appProxy("shop", process.env.API_KEY!);
+    try {
+      expect((await connectBackplane({ app: "shop" }).then((b) => b.auth.status())).configured).toBe(true);
+      const login = await fetch(proxy.origin + "/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ email: "eve@example.com", password, tenantId: "acme" }),
+      });
+      expect(login.status).toBe(200);
+    } finally {
+      await proxy.stop();
+      await daemon.stop();
     }
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -178,13 +222,12 @@ test("agents inspect auth over MCP: status, members page by page and key metadat
   };
   try {
     expect(await tool("auth.status", { scope: { app: "shop" } })).toEqual({ app: "shop", enabled: true, configured: false });
-    await root.auth.configure({ origin: "http://127.0.0.1:1", mode: "token" });
+    await root.auth.configure({ origin: "http://127.0.0.1:1" });
     expect(await tool("auth.status", { scope: { app: "shop" } })).toEqual({
       app: "shop",
       enabled: true,
       configured: true,
       origin: "http://127.0.0.1:1",
-      mode: "token",
       issuer: "urn:defuss-backplane:shop",
       audience: "shop",
     });

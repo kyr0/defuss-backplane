@@ -44,38 +44,38 @@ afterAll(async () => {
 });
 
 test("every call needs a sign-in, and a signed-in person is the author of what they write", async () => {
-  const server = await start("vector");
-  expect(await (await fetch(server.url + "/session.json")).json()).toEqual({ workspace: "vector", authMode: "cookie" });
+  const server = await start("default");
+  expect(await (await fetch(server.url + "/session.json")).json()).toEqual({ workspace: "default" });
   expect(await status((await client(server)).Issues.list())).toBe(401);
   // The app's bot key is a backplane credential, not a person's.
   expect(await status((await client(server, { Authorization: "ApiKey " + daemon.apiKey })).Issues.list())).toBe(401);
   const mcp = await fetch(server.url + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(mcp.status).toBe(401);
-  const { authorization, cookie } = await signIn(server, { email: "nina@example.com", person: "nina", name: "Nina Park" });
+  const { authorization, refreshToken } = await signIn(server, { email: "nina@example.com", person: "nina", name: "Nina Park" });
   const nina = await client(server, { Authorization: authorization });
   expect((await nina.Workspace.bootstrap()).viewer).toBe("nina");
   const [issue] = await nina.Issues.list();
   const comment = await nina.Issues.comment(issue!.id, "Seen.");
   expect(comment.author).toBe("nina");
-  // The refresh cookie renews the session through the app's own /auth.
+  // The refresh token from the body renews the session through the app's own /auth.
   const refreshed = await fetch(server.url + "/auth/refresh", {
     method: "POST",
-    headers: { origin: server.url, "x-defuss-csrf": "1", cookie, "content-type": "application/json" },
-    body: "{}",
+    headers: { origin: server.url, "content-type": "application/json" },
+    body: JSON.stringify({ refreshToken }),
   });
   expect(refreshed.status).toBe(200);
 });
 
 test("an account without a person, a token of another workspace and a removed member are refused", async () => {
   // One app has one public origin, and each start registers its own, so each server signs in right after its start.
-  const vector = await start("vector");
+  const vector = await start("default");
   const backplane = await connectBackplane({ app: "linear-clone", port: daemon.port, apiKey: daemon.apiKey });
   // An account of the tenant that no person links to.
-  await backplane.tenant("vector").auth.addMember({ email: "ghost@example.com", password: PASSWORD });
+  await backplane.tenant("default").auth.addMember({ email: "ghost@example.com", password: PASSWORD });
   const login = await fetch(vector.url + "/auth/login", {
     method: "POST",
-    headers: { "content-type": "application/json", origin: vector.url, "x-defuss-csrf": "1" },
-    body: JSON.stringify({ email: "ghost@example.com", password: PASSWORD, tenantId: "vector" }),
+    headers: { "content-type": "application/json", origin: vector.url },
+    body: JSON.stringify({ email: "ghost@example.com", password: PASSWORD, tenantId: "default" }),
   });
   const ghost = "Bearer " + ((await login.json()) as { accessToken: string }).accessToken;
   expect(await status((await client(vector, { Authorization: ghost })).Issues.list())).toBe(403);
@@ -89,7 +89,7 @@ test("an account without a person, a token of another workspace and a removed me
 });
 
 test("an agent's API key works over MCP as the agent's own person, until it is revoked", async () => {
-  const server = await start("vector");
+  const server = await start("default");
   const agentKey = await server.ws.members.addAgent({ name: "Triage Bot" });
   expect(agentKey.person).toBe("agent-triage-bot");
   const agent = new Client({ name: "triage", version: "1" });
@@ -100,7 +100,7 @@ test("an agent's API key works over MCP as the agent's own person, until it is r
     const boot = await agent.callTool({ name: "Workspace.bootstrap", arguments: { args: [] } });
     expect((boot.structuredContent as { value: { viewer: string } }).value.viewer).toBe("agent-triage-bot");
     const backplane = await connectBackplane({ app: "linear-clone", port: daemon.port, apiKey: daemon.apiKey });
-    await backplane.tenant("vector").auth.revokeApiKey(agentKey.id);
+    await backplane.tenant("default").auth.revokeApiKey(agentKey.id);
     expect(await status((await client(server, { Authorization: "ApiKey " + agentKey.key })).Issues.list())).toBe(401);
   } finally {
     await agent.close();

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>defuss-backplane console</title>
+<link rel="stylesheet" href="vendor/core.min.css" />
+<link rel="stylesheet" href="vendor/all.min.css" />
+<link rel="stylesheet" href="console.css" />
+<link rel="stylesheet" href="explorer.css" />
+</head>
+<body>
+<main class="console-signin" data-signin="" data-i18n-component="" hidden>
+  <form class="card console-signin-card" data-signin-form="">
+    <div class="card-header">
+      <h1 class="card-title"><span data-i18n-target="signin-title">Sign in to the backplane</span></h1>
+    </div>
+    <div class="card-content console-fields">
+      <div class="console-field"><label class="label" for="signin-email"><span data-i18n-target="signin-email">Email</span></label><input class="input" id="signin-email" name="email" type="email" autocomplete="username" required /></div>
+      <div class="console-field"><label class="label" for="signin-password"><span data-i18n-target="signin-password">Password</span></label><input class="input" id="signin-password" name="password" type="password" autocomplete="current-password" required /></div>
+      <p class="console-error" role="alert" data-signin-error="signin-wrong" hidden><span data-i18n-target="signin-wrong">Email or password is wrong.</span></p>
+      <p class="console-error" role="alert" data-signin-error="signin-busy" hidden><span data-i18n-target="signin-busy">Too many attempts. Wait a few minutes.</span></p>
+      <p class="console-error" role="alert" data-signin-error="signin-failed" hidden><span data-i18n-target="signin-failed">Sign-in failed.</span></p>
+      <p class="console-error" role="alert" data-signin-error="auth-off" hidden><span data-i18n-target="auth-off">Sign-in is off: set BACKPLANE_AUTH_MASTER_KEY and restart the daemon.</span></p>
+      <button class="btn" type="submit"><span data-i18n-target="signin-submit">Sign in</span></button>
+    </div>
+  </form>
+  <template data-i18n-for="signin-title" data-i18n-locale="en">Sign in to the backplane</template>
+  <template data-i18n-for="signin-title" data-i18n-locale="de">Beim Backplane anmelden</template>
+  <template data-i18n-for="signin-email" data-i18n-locale="en">Email</template>
+  <template data-i18n-for="signin-email" data-i18n-locale="de">E-Mail</template>
+  <template data-i18n-for="signin-password" data-i18n-locale="en">Password</template>
+  <template data-i18n-for="signin-password" data-i18n-locale="de">Passwort</template>
+  <template data-i18n-for="signin-wrong" data-i18n-locale="en">Email or password is wrong.</template>
+  <template data-i18n-for="signin-wrong" data-i18n-locale="de">E-Mail oder Passwort ist falsch.</template>
+  <template data-i18n-for="signin-busy" data-i18n-locale="en">Too many attempts. Wait a few minutes.</template>
+  <template data-i18n-for="signin-busy" data-i18n-locale="de">Zu viele Versuche. Warte ein paar Minuten.</template>
+  <template data-i18n-for="signin-failed" data-i18n-locale="en">Sign-in failed.</template>
+  <template data-i18n-for="signin-failed" data-i18n-locale="de">Anmeldung fehlgeschlagen.</template>
+  <template data-i18n-for="auth-off" data-i18n-locale="en">Sign-in is off: set BACKPLANE_AUTH_MASTER_KEY and restart the daemon.</template>
+  <template data-i18n-for="auth-off" data-i18n-locale="de">Die Anmeldung ist aus: Setze BACKPLANE_AUTH_MASTER_KEY und starte den Daemon neu.</template>
+  <template data-i18n-for="signin-submit" data-i18n-locale="en">Sign in</template>
+  <template data-i18n-for="signin-submit" data-i18n-locale="de">Anmelden</template>
+</main>
+
+<div class="console" data-console="" data-i18n-component="" hidden>
+  <header class="console-header">
+    <button class="btn console-menu" data-variant="ghost" data-size="icon" type="button" data-mobile-nav="" aria-label="Open navigation" data-i18n-aria-label-en="Open navigation" data-i18n-aria-label-de="Navigation öffnen"><i data-lucide="menu"></i></button>
+    <a class="console-brand" href="#/"><i data-lucide="layers"></i><span>backplane</span></a>
+    <div class="console-scope">
+      <label class="label console-sr" for="console-app"><span data-i18n-target="scope-app">App</span></label>
+      <select class="select console-app" id="console-app" data-scope-app=""></select>
+      <span class="console-scope-sep" aria-hidden="true">/</span>
+      <div class="autocomplete console-picker console-tenant" id="console-tenant" data-scope-tenant="" data-label-field="name" data-value-field="name" data-match="startsWith" data-min-chars="0" data-debounce="150" data-page-size="20" data-empty-text="No tenant with data starts so. Enter opens it anyway.">
+        <label class="label console-sr" for="console-tenant-input"><span data-i18n-target="scope-tenant">Tenant</span></label>
+        <input class="input autocomplete-input" id="console-tenant-input" type="text" placeholder="Tenant…" autocomplete="off" spellcheck="false" />
+      </div>
+      <button class="btn" data-variant="ghost" data-size="icon-sm" type="button" data-scope-clear="" aria-label="Leave the tenant" data-i18n-aria-label-en="Leave the tenant" data-i18n-aria-label-de="Mandant verlassen"><i data-lucide="x"></i></button>
+    </div>
+    <div class="console-header-end">
+      <div class="language-switcher console-locale" data-app-locale="" role="group" aria-label="Language" data-i18n-aria-label-en="Language" data-i18n-aria-label-de="Sprache" data-languages="en de" data-value="en" data-size="sm" data-flag="none" data-align="end"></div>
+      <button class="btn" data-variant="ghost" data-size="icon" type="button" data-theme-toggle="" aria-label="Toggle dark mode" data-i18n-aria-label-en="Toggle dark mode" data-i18n-aria-label-de="Dunkelmodus umschalten"><i data-lucide="moon"></i></button>
+      <button class="console-user" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="console-user-menu" data-dropdown-trigger="console-user-menu">
+        <span class="avatar" data-size="sm"><span class="avatar-fallback" data-user-initials=""></span></span>
+        <span class="console-user-text"><strong data-user-email=""></strong><small data-user-reach=""></small></span>
+        <i data-lucide="chevrons-up-down"></i>
+      </button>
+      <div id="console-user-menu" role="menu" popover="" class="dropdown-content" aria-label="Account" data-i18n-aria-label-en="Account" data-i18n-aria-label-de="Konto">
+        <button role="menuitem" class="dropdown-item" tabindex="-1" type="button" data-own-password=""><i data-lucide="key-round"></i> <span data-i18n-target="um-password">Change password</span></button>
+        <div class="dropdown-separator" role="separator"></div>
+        <button role="menuitem" class="dropdown-item" tabindex="-1" type="button" data-signout=""><i data-lucide="log-out"></i> <span data-i18n-target="um-logout">Sign out</span></button>
+      </div>
+    </div>
+  </header>
+  <div class="console-body">
+    <div class="resizer console-resizer" data-variant="divider" data-handles="e" data-axis="w" data-keys="edge" data-resize-mode="controlled" data-min="200" data-max="520">
+      <aside class="app-sidebar console-sidebar" id="console-sidebar" data-state-name="default" data-density="compact" aria-label="Navigation" data-i18n-aria-label-en="Navigation" data-i18n-aria-label-de="Navigation">
+        <div class="sidebar-content" data-nav=""></div>
+      </aside>
+    </div>
+    <div class="console-work border-layout" data-frame="none" data-center-min="420">
+      <main class="console-main border-layout-center" id="console-view" data-view="" tabindex="-1"></main>
+      <div class="resizer border-layout-east" data-min="240" data-max="720">
+        <section class="card panel console-details" id="console-details" style="inline-size: 24rem; block-size: 100%" aria-labelledby="console-details-title" data-density="compact" data-minimized="">
+          <header class="panel-header">
+            <i data-lucide="panel-right"></i>
+            <h3 class="panel-title" id="console-details-title"><span data-i18n-target="details">Details</span><span class="console-details-of" data-details-title=""></span></h3>
+            <div class="panel-tools">
+              <label class="swap panel-minimize">
+                <input type="checkbox" checked="" aria-label="Minimize details" data-i18n-aria-label-en="Minimize details" data-i18n-aria-label-de="Details einklappen" />
+                <span class="swap-off"><i data-lucide="chevron-right"></i></span>
+                <span class="swap-on"><i data-lucide="chevron-left"></i></span>
+              </label>
+            </div>
+          </header>
+          <div class="panel-body" data-flush="" data-details=""></div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <dialog class="sidebar-mobile" id="console-mobile-nav" aria-label="Navigation">
+    <button class="sidebar-mobile-close" type="button" aria-label="Close" data-i18n-aria-label-en="Close" data-i18n-aria-label-de="Schließen"><i data-lucide="x"></i></button>
+    <div class="sidebar-content" data-nav=""></div>
+  </dialog>
+  <dialog class="dialog" id="console-dialog" role="dialog" aria-modal="true" aria-labelledby="console-dialog-title"></dialog>
+  <template data-i18n-for="scope-app" data-i18n-locale="en">App</template>
+  <template data-i18n-for="scope-app" data-i18n-locale="de">App</template>
+  <template data-i18n-for="details" data-i18n-locale="en">Details</template>
+  <template data-i18n-for="details" data-i18n-locale="de">Details</template>
+  <template data-i18n-for="scope-tenant" data-i18n-locale="en">Tenant</template>
+  <template data-i18n-for="scope-tenant" data-i18n-locale="de">Mandant</template>
+  <template data-i18n-for="um-password" data-i18n-locale="en">Change password</template>
+  <template data-i18n-for="um-password" data-i18n-locale="de">Passwort ändern</template>
+  <template data-i18n-for="um-logout" data-i18n-locale="en">Sign out</template>
+  <template data-i18n-for="um-logout" data-i18n-locale="de">Abmelden</template>
+</div>
+<script type="module" src="vendor/all.min.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

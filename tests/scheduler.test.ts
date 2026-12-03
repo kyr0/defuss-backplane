@@ -2,9 +2,9 @@ import { test, expect } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { startWorker } from "defuss-scheduler/worker";
 import { BackplaneError, connectBackplane } from "../src/client.js";
-import { listen } from "../src/server.js";
+import { listen } from "../src/daemon/server.js";
 import { freePort, start } from "./daemon.js";
-import { OWN_APP } from "../src/logs.js";
+import { OWN_APP } from "../src/logs/logs.js";
 
 const scope = { app: "shop", tenant: "acme", bucket: "jobs" };
 const fault = (promise: Promise<unknown>) =>
@@ -28,7 +28,7 @@ test("schedules are shared by RPC and MCP, and the client queue runs a worker", 
   }
   try {
     const listed = (await agent.listTools()).tools;
-    expect(listed).toHaveLength(35);
+    expect(listed).toHaveLength(45);
     const hints = Object.fromEntries(
       listed
         .filter((t) => t.name.startsWith("scheduler."))

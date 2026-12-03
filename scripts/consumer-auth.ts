@@ -1,5 +1,5 @@
 /** VERIFIED: make e2e runs it on each daemon phase. The packed package's auth and bot users, as an app uses them: a defuss-serve listener that proxies `/auth` to the
- * daemon, a member who logs in through it in cookie mode, and every `auth`, `bots` and `callbacks` method once. Prints
+ * daemon, a member who logs in through it and refreshes with the token from the body, every `auth`, `bots`, `admins`, `account` and `callbacks` method once, and a person who signs in to the admin UI. Prints
  * one JSON line. `node consumer-auth.ts <phase>`; the phase names the app, so each daemon phase starts clean. */
 import assert from "node:assert/strict";
 import { createServer as listenOn } from "node:net";
@@ -29,7 +29,7 @@ const port = await freePort();
 const server = createServer({ host: "127.0.0.1", port, plugins: [own.auth.proxy()] });
 await server.start();
 const origin = "http://127.0.0.1:" + port;
-const page = { origin, "x-defuss-csrf": "1", "content-type": "application/json" };
+const page = { origin, "content-type": "application/json" };
 const steps: string[] = [];
 try {
   assert.equal((await own.auth.configure({ origin })).changed, true);
@@ -45,10 +45,10 @@ try {
     body: JSON.stringify({ email: "ada@example.com", password, tenantId: "acme" }),
   });
   assert.equal(login.status, 200);
-  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
-  const { accessToken } = (await login.json()) as { accessToken: string };
-  // The refresh cookie works through the proxy, as a reload in a browser would use it.
-  const refreshed = await fetch(origin + "/auth/refresh", { method: "POST", headers: { ...page, cookie }, body: "{}" });
+  assert.equal(login.headers.get("set-cookie"), null, "sign-in sets no cookie");
+  const { accessToken, refreshToken } = (await login.json()) as { accessToken: string; refreshToken: string };
+  // The refresh token from the body works through the proxy, as a reload in a browser would use it.
+  const refreshed = await fetch(origin + "/auth/refresh", { method: "POST", headers: page, body: JSON.stringify({ refreshToken }) });
   assert.equal(refreshed.status, 200);
   steps.push("login", "refresh");
   const who = await tenant.authenticate("Bearer " + accessToken);
@@ -76,6 +76,30 @@ try {
   steps.push("bots.create", "bots.list", "bots.rotate", "bots.revoke");
   assert.equal(await code(root.callbacks.verify("no-such-token")), "NOT_FOUND");
   steps.push("callbacks.verify");
+  // A person of the admin UI: made with the root key, signed in at /admin/auth, calling /admin/rpc with their claims.
+  const daemon = "http://127.0.0.1:" + (process.env.PORT ?? 43127);
+  const email = app + "@example.com";
+  const person = await root.admins.create({ email, password, apps: [app] });
+  assert.ok((await root.admins.list()).some((a) => a.id === person.id));
+  const ui = { origin: daemon, "content-type": "application/json" };
+  const signIn = (secret: string) =>
+    fetch(daemon + "/admin/auth/login", { method: "POST", headers: ui, body: JSON.stringify({ email, password: secret, tenantId: "_backplane" }) });
+  const session = (await (await signIn(password)).json()) as { accessToken: string };
+  const me = await fetch(daemon + "/admin/rpc", {
+    method: "POST",
+    headers: { ...ui, authorization: "Bearer " + session.accessToken },
+    body: JSON.stringify({ className: "account", methodName: "me", args: [] }),
+  });
+  assert.equal(me.status, 200);
+  assert.ok((await me.text()).includes(email), "account.me names the person");
+  assert.deepEqual((await root.account.me()).kind, "root");
+  assert.ok((await root.account.apps()).includes(app));
+  assert.deepEqual((await root.admins.setAccess(person.id, { admin: true })).admin, true);
+  await root.admins.setPassword(person.id, password + " again");
+  assert.equal((await signIn(password)).status, 401);
+  await root.admins.remove(person.id);
+  assert.equal((await signIn(password + " again")).status, 401);
+  steps.push("admins.create", "admins.list", "admin sign-in", "account.me", "account.apps", "admins.setAccess", "admins.setPassword", "admins.remove");
 } finally {
   await server.stop();
 }

@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServices } from "../src/services.js";
-import { component } from "../src/scope.js";
+import { createServices } from "../src/daemon/services.js";
+import { component } from "../src/core/scope.js";
 const scope = { app: "shop", tenant: "acme", bucket: "catalog" };
 
 test("cache and documents survive a reopen in distinct scopes", async () => {

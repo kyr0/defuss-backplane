@@ -1,5 +1,6 @@
 /** VERIFIED: run through RPC and MCP by scripts/deep/run.ts. The cache as the README documents it: hits and misses,
- * versioned reads, TTL expiry and its reset, conditional writes and deletes, native values, and invalid keys. */
+ * versioned reads, TTL expiry and its reset, conditional writes and deletes, native values, invalid keys, and the
+ * paged list of live keys. */
 import { assert, type Ctx, rejects, sleep } from "./kit.ts";
 
 export async function cacheScenario({ ops, rpc, bucket, step }: Ctx) {
@@ -10,6 +11,19 @@ export async function cacheScenario({ ops, rpc, bucket, step }: Ctx) {
     assert.deepEqual(await cache.get("absent"), { hit: false });
     await cache.set("null", null);
     assert.deepEqual(await cache.get("null"), { hit: true, value: null });
+  });
+  await step("list pages the live keys by prefix in key order, each with its expiry", async () => {
+    await cache.set("ls/a", 1, { ttlMs: 600_000 });
+    await cache.set("ls/b", 2);
+    await cache.set("ls/c", 3);
+    const first = await cache.list({ prefix: "ls/", limit: 2 });
+    assert.deepEqual(first.entries.map((e) => e.key), ["ls/a", "ls/b"]);
+    assert.equal(typeof first.entries[0]!.expires, "number");
+    assert.equal(first.entries[1]!.expires, null);
+    const second = await cache.list({ prefix: "ls/", limit: 2, after: first.next });
+    assert.deepEqual([second.entries.map((e) => e.key), second.next], [["ls/c"], null]);
+    assert.ok((await cache.list()).entries.length >= 4);
+    for (const key of ["ls/a", "ls/b", "ls/c"]) await cache.delete(key);
   });
   await step("getVersioned returns a revision, and a miss has none", async () => {
     const v = await cache.getVersioned("plain");

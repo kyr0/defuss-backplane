@@ -1,8 +1,8 @@
 /** VERIFIED: make e2e runs it against the built server. The browser end-to-end run, with Node.js: copies the built dist/ and the seed into a temporary directory, starts the
  * real defuss-backplane daemon and the built server there, and drives Chromium, Firefox and WebKit with
  * playwright-core. Every browser signs in first, as Aron. Chromium walks the whole journey; Firefox and WebKit open every
- * route and create one issue. WebKit runs against a second instance in token mode, because it drops the Secure refresh
- * cookie over plain HTTP. Every page must stay free of console errors. Results go to output/e2e.json. */
+ * route, create one issue and resume the session after a reload and in a second tab. Every page must stay free of
+ * console errors. Results go to output/e2e.json. */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -27,7 +27,9 @@ export type Check = { browser: string; step: string; ok: boolean; error?: string
  * first script on. */
 async function openPage(browser: Browser, url: string, coverage = false) {
   // Wide enough that the board's five columns fit: a drag can only drop on a column inside the viewport.
-  const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 900 } });
+  // A context of its own, so a second tab can share the page's localStorage; Browser.newPage's context takes none.
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 900 } });
+  const page = await context.newPage();
   const errors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text());
@@ -88,11 +90,11 @@ async function signIn(page: Page, password = PASSWORD) {
   if (password === PASSWORD) await ready(page);
   else await page.waitForSelector("[data-pm-signin-error]:not([hidden])");
 }
-/** Reloads the page; in cookie mode the session resumes from the refresh cookie, in token mode it signs in again. */
+/** Reloads the page; the session resumes from the refresh token in localStorage, without the sign-in form. */
 async function reload(page: Page) {
   await keepCoverage(page);
   await page.reload();
-  await signIn(page);
+  await ready(page);
 }
 async function go(page: Page, hash: string, section: string) {
   await page.evaluate((h) => (location.hash = h), hash);
@@ -132,6 +134,18 @@ const smokeSteps: Step[] = [
     check((await page.locator(".pm-list .pm-row").count()) >= 15, "fewer than 15 rows");
   }],
   ["create", (page) => createIssue(page, "Created in " + page.context().browser()!.browserType().name())],
+  ["the session resumes after a reload and in a second tab, without the sign-in form", async (page, at) => {
+    await reload(page);
+    check(!(await page.locator("[data-pm-signin]:not([hidden])").isVisible()), "the sign-in form showed after a reload");
+    const tab = await page.context().newPage();
+    const errors: string[] = [];
+    tab.on("console", (m) => void (m.type() === "error" && errors.push(m.text())));
+    await tab.goto(at);
+    await ready(tab);
+    check(!(await tab.locator("[data-pm-signin]:not([hidden])").isVisible()), "the sign-in form showed in a second tab");
+    await tab.close();
+    check(!errors.length, "Console errors in the second tab: " + errors.join(" | "));
+  }],
 ];
 
 const journeySteps: Step[] = [
@@ -251,12 +265,6 @@ const journeySteps: Step[] = [
     check((await page.locator("#projects tbody tr").count()) === 5, "expected 5 projects");
     await expectText(page, "#projects tbody tr", "Search 2.0");
   }],
-  ["the session resumes after a reload, without the sign-in form", async (page) => {
-    await keepCoverage(page);
-    await page.reload();
-    await ready(page);
-    check(!(await page.locator("[data-pm-signin]:not([hidden])").isVisible()), "the sign-in form showed after a reload");
-  }],
   ["language after reload", async (page) => {
     await page.click(".pm-me");
     await page.locator("#pm-lang").getByText("Deutsch").first().click();
@@ -288,7 +296,6 @@ async function run() {
   const apiKey = randomBytes(24).toString("hex");
   const backplanePort = await freePort();
   const port = await freePort();
-  const tokenPort = await freePort();
   const children: ChildProcess[] = [];
   const checks: Check[] = [];
   let coverage: Awaited<ReturnType<typeof reportCoverage>> | null = null;
@@ -311,9 +318,7 @@ async function run() {
       await (await connectBackplane({ app: "linear-clone", port: backplanePort, apiKey })).bots.create({ name: "linear-clone", apps: ["linear-clone"] })
     ).key;
     const appEnv = { BACKPLANE_PORT: String(backplanePort), BACKPLANE_API_KEY: botKey, TIME_ZONE: "UTC" };
-    const startApp = async (listen: number, mode: "cookie" | "token") =>
-      children.push(await launch(["bun", "dist/server.js"], app, { ...appEnv, PORT: String(listen), AUTH_MODE: mode }, / INFO listening /));
-    await startApp(port, "cookie");
+    children.push(await launch(["bun", "dist/server.js"], app, { ...appEnv, PORT: String(port) }, / INFO listening /));
     const member = admin(root, appEnv, ["member", EMAIL, "aron"], PASSWORD + "\n");
     log("member", { person: "aron", created: String((member as { created?: boolean }).created) });
     const base = "http://127.0.0.1:" + port + "/";
@@ -324,11 +329,9 @@ async function run() {
       ["webkit", webkit, smokeSteps],
     ];
     for (const [name, engine, steps] of engines) {
-      // The token-mode instance starts last: each start registers its origin, and one app has one.
-      if (name === "webkit") await startApp(tokenPort, "token");
       const browser = await engine.launch();
       try {
-        const at = name === "webkit" ? "http://127.0.0.1:" + tokenPort + "/" : base;
+        const at = base;
         const { page, errors } = await openPage(browser, at, name === "chromium");
         // A failed step ends the browser's journey: later steps build on its state.
         for (const [step, run] of steps) {

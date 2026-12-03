@@ -17,6 +17,9 @@ export async function dbScenario({ ops, rpc, bucket, step }: Ctx) {
     assert.equal((await db.getVersioned(big)).found, true);
     assert.equal(await db.update(big, { n: 4 }), true);
     assert.deepEqual(await db.get(big), { id: big, n: 4 });
+    // A replacement keeps a bigint ID too.
+    assert.equal(await db.replace(big, { n: 4, kept: true }), true);
+    assert.deepEqual(await db.get(big), { id: big, n: 4, kept: true });
     assert.deepEqual(await db.get(7), { id: 7, n: 2 });
     assert.equal(await db.get("absent"), null);
   });
@@ -72,6 +75,22 @@ export async function dbScenario({ ops, rpc, bucket, step }: Ctx) {
     assert.equal((await q.query()).rows.length, 12);
     assert.equal((await q.query({ limit: 1000 })).rows.length, 12);
     await rejects(q.query({ limit: 1001 }), "INVALID_ARGUMENT", 400);
+  });
+  await step("count, a MongoDB-style find, replace and the inferred schema", async () => {
+    assert.deepEqual(await q.count(), { count: 12 });
+    assert.deepEqual(await q.count({ filters: [{ field: "parity", op: "eq", value: "odd" }] }), { count: 6 });
+    assert.deepEqual(await q.count({ filter: "{ n: { $gt: 8 } }" }), { count: 4 });
+    const found = await q.find({ filter: "{ parity: 'odd', n: { $gte: 5 } }", sort: "{ n: -1 }", projection: "{ n: 1 }", skip: 1, limit: 2 });
+    assert.deepEqual(found.rows, [{ id: "q09", n: 9 }, { id: "q07", n: 7 }]);
+    assert.equal((await q.find()).rows.length, 12);
+    await rejects(q.find({ filter: "{ n: { $nope: 1 } }" }), "INVALID_ARGUMENT", 400);
+    const before = await q.getVersioned("q01");
+    assert.equal(await q.replace("q01", { n: 1, note: "replaced" }, { ifRevision: before.revision as string }), true);
+    assert.deepEqual(await q.get("q01"), { id: "q01", n: 1, note: "replaced" });
+    await rejects(q.replace("q01", { n: 2 }, { ifRevision: before.revision as string }), "REVISION_CONFLICT", 409);
+    const shape = await q.schema({ sample: 50 });
+    assert.deepEqual([shape.sampled, shape.total], [12, 12]);
+    assert.equal((shape.schema as { properties: Record<string, { type: string }> }).properties.n!.type, "integer");
   });
   await step("cleanup deletes every document", async () => {
     for (const row of (await db.query({ limit: 1000 })).rows) assert.equal(await db.delete(row.id), true);

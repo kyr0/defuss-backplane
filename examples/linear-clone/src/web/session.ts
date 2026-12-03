@@ -1,17 +1,37 @@
-/** VERIFIED: scripts/e2e.ts signs in through it in Chromium, Firefox and WebKit. The browser's sign-in: defuss-auth's
- * client on the app's own `/auth`, which the server forwards to the backplane, so the page talks to its origin only.
- * Its `fetch` carries the access token for every RPC call; a call refused with 401 is refreshed and sent once more,
- * because the client replays only GET and HEAD itself. In cookie mode a reload resumes the session from the refresh
- * cookie; in token mode, for WebKit over plain HTTP, the refresh token lives in page memory and a reload signs in again. */
+/** VERIFIED: scripts/e2e.ts signs in through it in Chromium, Firefox and WebKit and resumes after a reload. The
+ * browser's sign-in: defuss-auth's client on the app's own `/auth`, which the server forwards to the backplane, so the
+ * page talks to its origin only. Its `fetch` carries the access token for every RPC call; a call refused with 401 is
+ * refreshed and sent once more, because the client replays only GET and HEAD itself. The refresh token lives in a
+ * defuss-store store persisted to localStorage, so a reload or another tab resumes the session. Why not an HttpOnly
+ * cookie, which page scripts cannot read: defuss-auth 0.3.0 has no cookie mode, which needed CSRF checks and HTTPS in
+ * WebKit. Any script on this page can read the token. UNKNOWN: the page sends no Content-Security-Policy yet, which
+ * would limit which scripts run. */
 import { createAuthClient } from "defuss-auth/client";
 import df$ from "defuss-query";
-import { ui } from "./env.ts";
+import { createStore } from "defuss-store";
+import { attachPersistence } from "defuss-store/persist";
+import { createWebStorage } from "defuss-store/storage";
 
-type SessionInfo = { workspace: string; authMode: "cookie" | "token" };
+type SessionInfo = { workspace: string };
 const info: SessionInfo = await (await fetch("/session.json")).json();
-const auth = createAuthClient({ baseUrl: location.origin + "/auth", mode: info.authMode });
-// Set after a sign-in: without it, a refresh on the first visit would answer 401, which the browser logs as an error.
-const remembered = ui.store.persisted("vector:signed-in", false);
+
+const refreshToken = createStore<string | null>(null);
+const saved = attachPersistence(refreshToken, {
+  key: "vector:session",
+  storage: createWebStorage("local"),
+  version: 1,
+  validate: (value): value is string | null => value === null || (typeof value === "string" && value.length < 1024),
+  sync: true,
+});
+const auth = createAuthClient({
+  baseUrl: location.origin + "/auth",
+  refreshTokens: {
+    // Read storage again before each use: the client asks inside its Web Lock, after another tab may have rotated the
+    // token, and that tab's storage event can still be on its way.
+    get: () => (saved.rehydrate(), refreshToken.value),
+    set: (token) => refreshToken.setRaw(token),
+  },
+});
 
 /** The RPC context's fetch: the access token on every call, and one refresh and retry after a 401. */
 export async function rpcFetch(input: RequestInfo | URL, init: RequestInit = {}) {
@@ -21,13 +41,9 @@ export async function rpcFetch(input: RequestInfo | URL, init: RequestInit = {})
   return auth.fetch(url, init);
 }
 
-/** Resumes an earlier cookie-mode session; false when there is none. */
-export async function resume() {
-  if (info.authMode !== "cookie" || !remembered.value) return false;
-  const ok = await auth.refresh().catch(() => false);
-  if (!ok) remembered.set(false);
-  return ok;
-}
+/** Resumes the session a reload or another tab left behind; false when there is none. Without a stored token the
+ * client sends nothing, so a first visit logs no refused request. */
+export const resume = () => auth.refresh().catch(() => false);
 
 /** Shows the sign-in form until a sign-in succeeds. */
 export function prompt() {
@@ -44,7 +60,6 @@ export function prompt() {
       const button = df$<HTMLButtonElement>('button[type="submit"]', form[0]!).prop("disabled", true);
       try {
         await auth.login({ email: String(fields.get("email")), password: String(fields.get("password")), tenantId: info.workspace });
-        remembered.set(true);
         page.prop("hidden", true);
         df$("[data-pm]").prop("hidden", false);
         done();
@@ -60,9 +75,8 @@ export function prompt() {
   });
 }
 
-/** Ends the session here and at the backplane, then shows the sign-in form again. */
+/** Ends the session here and at the backplane, which also clears the stored token, then shows the sign-in form again. */
 export async function signOut() {
   await auth.logout().catch(() => {});
-  remembered.set(false);
   location.reload();
 }

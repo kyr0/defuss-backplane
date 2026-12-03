@@ -1,4 +1,4 @@
-/** VERIFIED: every one of the 29 MCP tools returns what its RPC method returns. A read runs through both transports on
+/** VERIFIED: every one of the MCP tools returns what its RPC method returns. A read runs through both transports on
  * the same state; with `resultEncoding: "dson"` the MCP value decodes to the RPC value exactly. A write runs the same
  * operation on twin subjects, one per transport, and both return the same value once subject-specific fields (IDs,
  * keys, revisions, times) are masked; the twins are then read back through the other transport.
@@ -102,6 +102,12 @@ try {
   const request = { filters: [{ field: "n", op: "eq", value: 1 }], sorters: [{ field: "id", direction: "asc" }] } as const;
   await read("db.query", { request }, () => db.query(request), { dson: true });
   await write("db.update", { id: "m", patch: { n: 2 } }, () => db.update("r", { n: 2 }));
+  // A replacement drops the fields it lacks; a Mongo-style find and count then see only the new shape.
+  await write("db.replace", { id: "m", document: { n: 3, tags: ["x"] } }, () => db.replace("r", { n: 3, tags: ["x"] }));
+  const mongo = { filter: "{ tags: 'x', n: { $gte: 3 } }", sort: "{ id: 1 }" };
+  await read("db.find", { request: mongo }, () => db.find(mongo), { dson: true });
+  await read("db.count", { request: { filter: mongo.filter } }, () => db.count({ filter: mongo.filter }));
+  await read("db.schema", { request: { sample: 10 } }, () => db.schema({ sample: 10 }));
   const all = { sorters: [{ field: "id", direction: "asc" }] } as const;
   await read("db.query", { request: all }, () => db.query(all));
   await write("db.delete", { id: "m" }, () => db.delete("r"));
@@ -119,6 +125,7 @@ try {
     await read("vfs.head", { key }, () => vfs.head(key));
   }
   await read("vfs.list", { request: { prefix: "" } }, () => vfs.list({ prefix: "" }));
+  await read("vfs.list", { request: { delimiter: "/" } }, () => vfs.list({ delimiter: "/" }));
   await write("vfs.delete", { key: "m.txt" }, () => vfs.delete("r.txt"));
   await read("vfs.get", { key: "m.txt" }, () => vfs.get("m.txt"), { adapt: text("utf8") });
   // Logs: the tenant's log of the app; JSON carries timestamps as ISO strings.
@@ -171,6 +178,14 @@ try {
   await read("auth.members", { page: { limit: 1, after: "~" } }, () => tenant.auth.members({ limit: 1, after: "~" }), { scope: members });
   await read("auth.listApiKeys", {}, () => tenant.auth.listApiKeys(), { scope: members });
   await read("bots.list", {}, () => app.bots.list(), { scope: null });
+  await read("admins.list", {}, () => app.admins.list(), { scope: null });
+  // The catalog names what the twin calls above wrote; db.count and cache.list read those buckets.
+  await read("catalog.apps", { page: { prefix: scope.app } }, () => app.catalog.apps({ prefix: scope.app }), { scope: null });
+  await read("catalog.tenants", { page: { limit: 5 } }, () => app.catalog.tenants({ limit: 5 }), { scope: { app: scope.app } });
+  await read("catalog.buckets", { request: { service: "db" } }, () => app.catalog.buckets(scope.tenant, "db"), { scope: members });
+  await read("db.count", { request: {} }, () => tenant.db(scope.bucket).count());
+  await read("cache.list", { page: { limit: 10 } }, () => tenant.cache(scope.bucket).list({ limit: 10 }));
+  await read("structure.status", {}, () => tenant.structure(), { scope: members });
   // Every tool the server lists ran through both transports.
   assert.deepEqual([...called].sort(), names);
   process.stdout.write(JSON.stringify({ phase, equivalent: called.size }) + "\n");

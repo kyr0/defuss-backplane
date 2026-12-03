@@ -54,6 +54,32 @@ flowchart LR
 
 The two `orders` buckets in the diagram are separate stores: the same bucket name in another tenant or app never shares data. The names separate data but grant nothing, because every caller with the bot key can name any app and tenant. Your service decides with its own authentication which tenant a request may use.
 
+## Tenant structure
+
+Every tenant of an app has the structure of the app's tenant `default`. Structure is what an app is built on, never its data:
+
+- the db collections, with their history and timestamp options and their indexes;
+- the vfs and cache buckets;
+- the CRON schedules, with their cron, handler, time zone, payload and retry settings. Whether a schedule is paused is live state and stays each tenant's own. One-off jobs and runs are not structure.
+
+Build the structure in `default`, and every tenant gets it:
+
+- **A new tenant** gets it before its first write lands. `shopApp.tenants.create("acme")` creates a tenant explicitly, and the console's **New tenant** does the same. A tenant that comes into being by its first write gets it too, before that write.
+- **A change in `default`** reaches every existing tenant in the background: a new collection, index, option, bucket or schedule, a changed schedule, and a dropped collection or schedule. A collection dropped in `default` is dropped, with its documents, in every tenant that got it from `default`. A tenant's own collection of the same name is not dropped.
+- **A change in any other tenant** is a *custom tenant structural departure*. It works, and it suits a special case, but normally it is a mistake: make the change in `default` instead. The tenant's log gets a WARN `structure departure`, the console asks before such a change, and `tenant.structure()` lists the tenant's departures.
+- **A collision**: a change from `default` meets a tenant element of the same name that did not come from `default` and differs, or one both sides changed. Then that one change is skipped for that one tenant, every other change and tenant goes ahead, and the tenant's log gets an error `ALERT structure collision` with both definitions (`context.alert` is true). The console marks it ALERT.
+
+```ts
+const shopApp = await connectBackplane({ app: "shop" });
+await shopApp.tenant("default").db("orders").insert({ id: "seed" });
+const made = await shopApp.tenants.create("acme"); // acme gets the collection orders, without the document
+const status = await shopApp.tenant("acme").structure(); // { inherited, departures, collisions }
+```
+
+Over RPC the calls are `tenants.create({ app, tenant })`, `structure.status({ app, tenant })` and `structure.reconcile({ app, tenant? })`, which brings a tenant, or with no tenant every tenant, to `default`'s structure now. MCP has the read-only `structure.status`. An app without a tenant `default` mirrors nothing.
+
+`tenants.rename({ app, tenant }, to)` renames a tenant with everything it holds: its database, files, caches and log, its schedules, and its people and agents. It needs the root key or an admin. People keep their claims under the new name and sign in again. An agent's API key names its tenant, so each agent gets a new key, which the call returns once, and the old key stops working. A run's history and one-off jobs stay under the old name.
+
 ## Services
 
 An app service connects once and then uses any of these services in any tenant. The handles use `shopApp` and `acme` from the example above: `shopApp` is what `connectBackplane` returns, and `acme` is `shopApp.tenant("acme")`.
@@ -84,13 +110,14 @@ The backplane relies on two things: its keys, and that only processes on the sam
 
 | Protection | What it means for you |
 | --- | --- |
-| Root key `API_KEY` | Every request needs `Authorization: Bearer <API_KEY>` or a bot key, except the health probes and the auth routes. A missing or wrong key gets 401. The daemon does not start without a root key. `make env` creates a random 32-byte key in `.env`, readable only by you. |
+| Root key `API_KEY` | Every request needs `Authorization: Bearer <API_KEY>` or a bot key, except the health probes, the auth routes and the admin UI. A missing or wrong key gets 401. The daemon does not start without a root key. `make env` creates a random 32-byte key in `.env`, readable only by you. |
 | Root key, full access | The root key reaches every app and tenant, their schedules included, and manages the bots. Keep it for operators and local agents, never a browser or a user. `make mcp-config` writes it into `.mcp.json`, readable only by you and ignored by Git. |
 | One bot per app | `bots.create({ name, apps: ["shop"] })` returns a key that reaches only the apps it names, over RPC, MCP and both file routes; another app's scope gets 403. `/metrics` shows such a bot only its apps' lines and those that name no app. Give each app service its own bot key, sent as `Authorization: ApiKey <key>`; `make bot APP=<name>` creates one on the running daemon with the root key from `.env`. A bot with `admin: true` reaches every app and manages bots. Bot keys expire after 90 days, so rotate them before with `bots.rotate`. |
 | Master key | `BACKPLANE_AUTH_MASTER_KEY` encrypts the bots' and every app's signing keys. Back it up with the data root. VERIFIED by defuss-auth's tests: under another master key, stored signing keys fail to decrypt, so no app can sign anyone in. |
 | Loopback only | The daemon listens on 127.0.0.1, so no other machine can connect. `PORT` changes the port, never the host. |
 | Host check | A request whose `Host` is not 127.0.0.1 or localhost at the daemon's port gets 403. A web page whose domain resolves to 127.0.0.1 still cannot pass. |
-| No browsers | Any request with an `Origin` header gets 403, even with a key, so no web page can call the daemon. A browser reaches files only through your backend, which checks its own users and then proxies `/files`. The auth routes take `Origin`, because cookie-mode sign-in needs it, but only from your app's proxy with its key. |
+| No browsers | Any request with an `Origin` header gets 403, even with a key, so no web page can call the daemon. A browser reaches files only through your backend, which checks its own users and then proxies `/files`. The auth routes take `Origin`, which every write from a page carries, but only from your app's proxy with its key. The one exception is the admin UI at `/admin`. |
+| Admin UI | People sign in at `/admin` with an email and a password; `make admin` creates the first one. A page may call `/admin/rpc` only from an origin in `BACKPLANE_ADMIN_ORIGINS` and only with a signed-in person's session, never with a key. A person's claims grant the same reach as a bot's. Every call a person makes gets a line in the daemon's log, without its arguments. |
 | Callbacks | A schedule may call only loopback URLs or the origins in `BACKPLANE_CALLBACK_ORIGINS`. Each call carries a one-time token instead of a key; your app checks it with `callbacks.verify`. A redirect fails the call. The typed client refuses redirects too. |
 | Your users | Each app has its own users, in its own store. Your service forwards sign-in to the backplane, asks it who sent each call, and decides what that user may do. |
 
@@ -125,12 +152,17 @@ console.log(cached, page.rows);
 | `cache.getVersioned(key)` | Returns the value and revision, or `{found:false,revision:null}`. |
 | `cache.set(key,value,ttlMsOrOptions?)` | Overwrites the value and returns true. Omitting TTL clears any previous expiry. Zero expires immediately. |
 | `cache.delete(key,options?)` | Returns true after the storage operation, including when the key is absent. |
+| `cache.list(page?)` | Returns `{entries,next}`: live keys in key order with `expires` (ms since the epoch, or null). `prefix`, `after` and `limit` (default 100, maximum 1,000) select a page; pass `next` as `after`. Expired keys are left out. |
 | `db.insert(document,options?)` | Returns the primary key. The database generates one when the document omits `id`. |
 | `db.get(id)` | Returns the document or null. |
 | `db.getVersioned(id)` | Returns the document and revision from one snapshot, or `{found:false,revision:null}`. |
 | `db.update(id,patch,options?)` | Patches fields and returns whether a document was updated. The ID is immutable. |
 | `db.delete(id,options?)` | Returns whether a document was deleted. |
 | `db.query(request?)` | Returns `{rows}` with filters, sorters, offset, limit and optional top-level field projection. Default limit 100, maximum 1,000. |
+| `db.count(request?)` | Returns `{count}` of the documents matching `filters`, as `db.query` takes them, or a MongoDB-style `filter`. An absent bucket counts 0. |
+| `db.find(request?)` | Returns `{rows}` for a MongoDB-style `filter`, `sort` and `projection`, each a document or its shell or Extended JSON text, with `skip` and `limit` (default 100, maximum 1,000). Nested fields, arrays and operators such as `$in`, `$regex` and `$elemMatch` work. A filter that does not translate is `INVALID_ARGUMENT`, naming the part. |
+| `db.replace(id,document,options?)` | Puts `document` in place of the stored one, so the fields it lacks are gone, and returns whether a document was replaced. The ID stays fixed. |
+| `db.schema(request?)` | Returns `{schema,sampled,total}`: the collection's JSON Schema inferred from up to `sample` documents (default 500, maximum 1,000) spread over it. An absent tenant database has `schema: null`. |
 
 The client sends credentials on its initial schema request and subsequent calls. It sends each immutable scope with the operation. RPC accepts DSON values, including dates and binary data.
 
@@ -178,7 +210,7 @@ const server = createServer({ host: "127.0.0.1", port: 3000, plugins: [shopApp.a
 const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("authorization") ?? "");
 ```
 
-`configure` registers the app with its public origin, the only origin whose pages may send sign-in writes; calling it again with a new origin or mode changes it. It also takes `mode`: `cookie` (default) keeps the refresh token in an HttpOnly cookie on your origin, and `token` hands it to the page. WebKit drops `Secure` cookies over plain HTTP, so use `token` there or serve HTTPS. The daemon reopens every registered app after a restart. `auth.proxy()` is a [defuss-serve](https://github.com/kyr0/defuss-serve) plugin that mounts at `/auth`, the refresh cookie's path, and sends the connection's key in `X-Backplane-Key`; with another server, forward `/auth/*` to `/apps/<app>/auth/*` with that field yourself. In the browser, `createAuthClient({ baseUrl: location.origin + "/auth" })` from `defuss-auth/client` signs in and refreshes.
+`configure` registers the app with its public origin, the only origin whose pages may send sign-in writes; calling it again with a new origin changes it. Sign-in hands the refresh token to the page in the response body and sets no cookie, so it works over plain HTTP in every browser. VERIFIED: linear-clone's e2e signs in, reloads and opens a second tab in Chromium, Firefox and WebKit. `configure` refuses a `mode` field, which earlier versions took; registrations saved with one open by their origin. The daemon reopens every registered app after a restart. `auth.proxy()` is a [defuss-serve](https://github.com/kyr0/defuss-serve) plugin that mounts at `/auth`, where the daemon serves each app's sign-in, and sends the connection's key in `X-Backplane-Key`; with another server, forward `/auth/*` to `/apps/<app>/auth/*` with that field yourself. In the browser, `createAuthClient({ baseUrl: location.origin + "/auth", refreshTokens })` from `defuss-auth/client` signs in and refreshes. `refreshTokens` keeps the token across reloads and tabs; linear-clone's `src/web/session.ts` keeps it in a defuss-store store persisted to localStorage.
 
 `authenticate` checks a `Bearer` access token or an `ApiKey` against live state, so a revoked key or a removed member fails on the next call. It returns `{ app, subjectId, subjectKind, tenantId, claims, method, credentialId, sessionId }` and fails for a credential of another tenant. There is no email delivery, so there is no self sign-up and no password reset. Accounts come from these calls:
 
@@ -191,11 +223,99 @@ const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("
 | `listApiKeys()`, `revokeApiKey(id)` | The tenant's agent keys, and ending one. |
 | `members({ limit?, after? })` | A page of the tenant's members as `{ items, next }`, each with `subjectId`, `email`, `status`, `claims` and times; pass `next` as `after` for the following page. A page can hold fewer than `limit` items, because accounts of other tenants are skipped. |
 
-`shopApp.auth.status()` says whether auth is on and how the app registered: `{ app, enabled, configured, origin, mode, issuer, audience }`, the last four once it is configured. It answers while auth is off, so it shows why the other calls fail.
+`shopApp.auth.status()` says whether auth is on and how the app registered: `{ app, enabled, configured, origin, issuer, audience }`, the last three once it is configured. It answers while auth is off, so it shows why the other calls fail.
 
-Agents debug sign-in over MCP with four read-only tools: `auth.status`, `auth.members`, `auth.listApiKeys` and `bots.list`. They show no password, session or key secret, and a bot reads only its own apps. Every call that creates or changes an account, a key or a bot stays RPC-only. Why not MCP for those too: a new key or password would land in the agent's transcript, and whoever holds the root key makes them over RPC. VERIFIED by tests/auth.test.ts.
+Agents debug sign-in over MCP with five read-only tools: `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`. They show no password, session or key secret, and a bot reads only its own apps. Every call that creates or changes an account, a key or a bot stays RPC-only. Why not MCP for those too: a new key or password would land in the agent's transcript, and whoever holds the root key makes them over RPC. VERIFIED by tests/auth.test.ts.
 
-App names for auth are lowercase letters, digits, `-` and `_`, and tenant names letters, digits, `-` and `_` up to 48 characters; others get `INVALID_ARGUMENT`. Without `BACKPLANE_AUTH_MASTER_KEY`, every auth and bot call but `auth.status` answers `UNAVAILABLE`.
+App names for auth are lowercase letters, digits, `-` and `_`, and tenant names letters, digits, `-` and `_` up to 48 characters; others get `INVALID_ARGUMENT`. Without `BACKPLANE_AUTH_MASTER_KEY`, every auth, bot and admin user call but `auth.status` answers `UNAVAILABLE`.
+
+## Admin UI
+
+Inside `admin/`, `make start` builds and starts the daemon, then opens the console in your browser: `$BROWSER` when set, else `open` on macOS and `xdg-open` elsewhere; `make start BROWSER=` opens nothing. `make stop`, `make status`, `make restart` and `make log` there drive the same daemon as at the root. VERIFIED by `scripts/e2e-admin-start.ts`, which `make e2e` runs: Chromium loads the URL that `make start` opened and shows the sign-in page.
+
+The daemon serves an admin console at `http://127.0.0.1:43127/admin/`, laid out like the Firebase console:
+
+- The header selects the scope. The app select lists every app that holds data or that your account reaches, with **Backplane** first for an admin. Inside an app, the tenant field is an autocomplete over the app's tenants: typing narrows them by prefix, and Enter opens a typed name even before it holds data.
+- The sidebar is a tree for that scope. Inside a tenant, each service is one group of its buckets: **DB Collections**, **Storage Buckets**, **Cache Buckets** and **Scheduler Queues**. A group's label opens the service's page, and a "+" beside it, shown on hover, creates a bucket. A collection's row shows its document count and whether it keeps history and stamps writes. Drag the sidebar's edge or move it with the arrow keys; the console keeps the width.
+- Every list is a data grid that loads further pages from the daemon as it scrolls, so a tenant with thousands of collections or keys stays fast. Trees, such as a bucket's folders and a collection's schema, are tree grids.
+- A link names its scope, as in `#/apps/shop/tenants/acme/db/orders`, so a reload or a shared link opens the same page.
+
+| Scope | Page | What it shows and does |
+| --- | --- | --- |
+| Backplane | Overview | Counts of apps, bots and admin users, whether sign-in is on, and the daemon's warnings and errors of the last 24 hours. |
+| Backplane | Apps | Each app with its sign-in registration. Export an app as one `.backplane` image, delete it with all its data, and import an image, replacing an app of the same name after a confirmation. |
+| Backplane | Bots | Create a bot, shown once with its key; rotate its key, shown once, and revoke it. |
+| Backplane | Admin users | Add a person, change what they reach, set their password and remove them. |
+| Backplane | Daemon log | The daemon's own log by level and age. |
+| App | Overview | The app's tenants. |
+| App | Sign-in | Register the origin whose pages sign people in to the app. |
+| App | App log | The app's own log by level and age. |
+| Tenant | Overview | How many collections, storage buckets, caches and scheduler queues the tenant holds, and its recent warnings and errors. |
+| Tenant | Users | Add a person to the tenant, set their password, remove them. |
+| Tenant | API keys | Create a key, shown once, and revoke one. |
+| Tenant | DB Collections | The tenant's database: its collections with their counts, its size, a new collection, and export and import of the whole database as a `.defussdb` file. Per collection, the Database Explorer. |
+| Tenant | Storage Buckets | The buckets, a new bucket, and per bucket a tree of folders and files: upload files at the top or into a folder, download, delete. |
+| Tenant | Cache Buckets | The buckets, a new bucket, and per bucket the live keys with their expiry: read and change a value, set a key with a lifetime, delete one. |
+| Tenant | Scheduler Queues | The queues, a new queue, and per queue its CRON jobs (schedules) and runs: create, pause, resume and remove a CRON job, submit a one-off job, terminate a run. A queue exists once it holds a job, so a new queue starts with its first CRON job; a queue's row in the sidebar shows a "+" on hover that adds one. |
+| Tenant | Logs | The tenant's log by level and age. |
+
+The Database Explorer of a collection is a clone of defuss-shadcn's, running on the daemon. It has:
+
+- a query bar with a filter, a sort and a projection in MongoDB shell syntax, such as `{ 'customer.city': 'Berlin', total: { $gte: 20 } }`. It completes field names, operators and sampled values (Ctrl+Space, Tab, Ctrl+Enter), checks the syntax as you type, and has a help popover;
+- the matching documents as cards, as a table that edits scalar fields in place, or as Extended JSON lines, with the time each query took and its plan: a full scan or the index used;
+- per document a property tree with Save, Revert, Copy JSON, Duplicate, History and Delete. In a collection that keeps history, the card shows the document's revisions, and an older one can be saved back. Restore brings back a deleted document by its ID;
+- Insert, as JSON or as a property tree; an array inserts several documents. A collection's row in the sidebar shows a "+" on hover that opens the same Insert;
+- Aggregations: group by fields, their case, each array element, date units with a bin, or date parts in a time zone; measure counts, distinct values, sums, averages, minimums, maximums, medians, percentiles and standard deviations. The same aggregation shows as a MongoDB pipeline, and a pasted pipeline fills the builder;
+- the schema, as fields with their types, presence and examples, or as a JSON Schema, also as of an earlier time;
+- indexes, created on one or more fields (`status, createdAt:-1`), unique or not, and dropped;
+- history and timestamps, which a collection turns on once, from the **Enable features** menu, and keeps;
+- export of the collection, or of what the query bar finds, as JSON, NDJSON or CSV, plain, gzip or Brotli, and import of such a file with a preview, inserting or replacing by ID;
+- a query history that reruns a query, and a log of every call with its time.
+
+The databases list, New database, Drop database and the sample data of the original are left out: the header's tenant is the database, and an app is deleted at Backplane scope.
+
+A **Details** panel sits on the right of every page. Click a row in any table and the panel shows that row's whole record, read-only: as a property grid when it is flat, and as a property tree when it holds nested objects or lists. A log entry's arguments and context appear there instead of in a column. The panel folds to a tab and folds again on a new page.
+
+The account menu changes your own password, after which the console asks for the new one and returns to the same page. The header switches the theme and the language, English or German. The console is built with defuss-morph JSX on defuss-shadcn's components, one folder per service under `admin/`, and the package ships it built.
+
+The people who sign in are the backplane's admin users. Each holds `admin`, which reaches every app, the bots and the other admin users, or `app:<name>` per app; a person with app claims sees only those apps, and no bots or admin users. Create the first one on the running daemon with the root key from `.env`. The password comes from stdin, so it shows in no process list or shell history:
+
+```sh
+make admin EMAIL=ops@example.com < password.txt               # reaches everything
+make admin EMAIL=shop@example.com APPS=shop < password.txt    # reaches the shop app only
+```
+
+Running it again with a known email sets that person's new password and keeps their access, so it also recovers a lost password. Passwords need at least 15 characters. Over RPC, the root key or an admin manages people with these calls:
+
+| Call | What it does |
+| --- | --- |
+| `admins.create({ email, password, apps?, admin? })` | A person who signs in here. An email removed before gets its access back with the new password. |
+| `admins.list()` | Every admin user with what they reach, never a password. MCP has it as the read-only `admins.list`. |
+| `admins.setAccess(id, { apps?, admin? })` | Replaces what the person reaches. |
+| `admins.setPassword(id, password)` | Replaces the person's password. |
+| `admins.remove(id)` | Ends the person's access. |
+| `account.me()`, `account.apps()` | Who the caller's key or session stands for, and the apps it reaches that the daemon knows of. Any caller may ask. |
+
+A removal ends the person's current session at once, although an access token would last 15 minutes: VERIFIED by tests/admins.test.ts, and by probe on 2026-11-26 for a new password and new access too. VERIFIED by the packed-consumer test (`scripts/e2e-admin.ts`): Chromium drives every page and action and opens every page again in German, and Firefox and WebKit sign in, open every page and sign out, without a console error or a Content-Security-Policy violation.
+
+The page keeps its refresh token in localStorage, through defuss-store, so a reload or a second tab stays signed in, Safari included. VERIFIED: `scripts/e2e-admin.ts` in Chromium, Firefox and WebKit over plain HTTP. A script on the page could read the token, so the daemon serves the UI with a Content-Security-Policy that runs only its own scripts. Signing out, or a session idle for 7 days, ends it. Only pages from `BACKPLANE_ADMIN_ORIGINS` may sign in and call the daemon, by default `http://127.0.0.1:<PORT>` and `http://localhost:<PORT>`. HYPOTHESIS, not tested: from another machine, put HTTPS in front with `caddy reverse-proxy --from localhost:8443 --to 127.0.0.1:43127 --change-host-header` and set `BACKPLANE_ADMIN_ORIGINS=https://localhost:8443`. The daemon accepts only its own Host, which `--change-host-header` sends.
+
+There is no second factor yet, because defuss-auth offers none, and no self sign-up or password reset by email. The console has no charts yet.
+
+The console reads and writes objects through `/admin/vfs/object`, the same transfer endpoint `/vfs/object` that bots use, as the signed-in person: an upload streams the file, and a download arrives as a file. The route takes the session's access token, never a key, and checks the person's claims like every other call.
+
+## Names of apps, tenants and buckets
+
+Directory names on disk are one-way (a slug and a hash), so the daemon keeps a catalog of the names that hold data, in `<data root>/_backplane/catalog`. A write records its app, tenant and bucket; a read that finds something records them too, and so does adding a user or an API key to a tenant. At start the daemon names data written before the catalog existed where a directory's slug is the exact name; other old directories get their name with their next write. Schedules have no directory: one made before the catalog gets its scope's name when a call lists or gets it, or when its callback comes due. Until then a tenant rename, an app delete and an image do not see it.
+
+```ts
+const shopApp = await connectBackplane({ app: "shop" });
+await shopApp.catalog.apps({ prefix: "sh" }); // { names: ["shop"], next: null }
+await shopApp.catalog.tenants({ limit: 50 }); // the app's tenants, a page at a time
+await shopApp.catalog.buckets("acme", "db"); // the tenant's collections
+```
+
+Each call takes `prefix` (up to 48 characters), `after` and `limit` (default 100, maximum 500) and returns `{names,next}`; pass `next` as `after`. `buckets` takes the service `db`, `vfs`, `cache`, `logs` or `scheduler`. The apps are cut to those the caller reaches, and names starting with `_` are reserved and never listed. MCP has the same three reads as `catalog.apps`, `catalog.tenants` and `catalog.buckets`.
 
 ## Conditional writes
 
@@ -348,7 +468,7 @@ if (video.found) await video.stream.pipeTo(Writable.toWeb(createWriteStream("cop
 | `vfs.put(key,data,options?)` | Stores a string or bytes as one object and returns `{key,size,revision,mtimeMs}`. |
 | `vfs.get(key,range?)` | Returns the bytes with that metadata, or `{found:false,revision:null}`. An object over 1 MiB needs a `{offset,length}` range or `download`. |
 | `vfs.head(key)` | Returns the metadata without the bytes. |
-| `vfs.list(request?)` | Returns `{objects,nextAfter}` in bytewise key order. `prefix`, `after` and `limit` (default 100, maximum 1,000) select a page. Pass `nextAfter` as `after` for the next page. |
+| `vfs.list(request?)` | Returns `{objects,nextAfter}` in bytewise key order. `prefix`, `after` and `limit` (default 100, maximum 1,000) select a page. Pass `nextAfter` as `after` for the next page. With `delimiter: "/"` it lists one folder level: the objects directly under `prefix`, and each deeper folder once in `prefixes`. It skips past a folder's keys after its first, so a folder of any size costs one read. |
 | `vfs.delete(key,options?)` | Returns whether an object was deleted. |
 | `vfs.upload(key,body,options?)` | Streams a `ReadableStream`, an async iterable such as a Node.js file stream, a `Blob`, bytes or a string, and returns the metadata. |
 | `vfs.download(key)` | Returns the metadata with a `stream` of the bytes, or `{found:false,revision:null}`. Read or cancel the stream. |
@@ -422,7 +542,7 @@ Configure the agent's Streamable HTTP transport with endpoint `http://127.0.0.1:
 
 The file is gitignored and written with mode 600, because it holds the bot key. Entries of other servers stay; linear-clone's `make mcp-config` adds its own entry to the same file. The packed-consumer test connects from a file that `make mcp-config` wrote for its throwaway daemon.
 
-Tool discovery lists the ten cache and document operations, `vfs.put`, `vfs.get`, `vfs.head`, `vfs.list` and `vfs.delete`, `logs.write` and `logs.read`, the fourteen `scheduler.` tools for schedules and jobs, and the read-only `auth.status`, `auth.members`, `auth.listApiKeys` and `bots.list`, each with its input schema. For example, call `cache.get` with these arguments.
+Tool discovery lists the fifteen cache and document operations (with `cache.list`, `db.count`, `db.find`, `db.replace` and `db.schema`), `vfs.put`, `vfs.get`, `vfs.head`, `vfs.list` and `vfs.delete`, `logs.write` and `logs.read`, the fourteen `scheduler.` tools for schedules and jobs, the read-only `catalog.apps`, `catalog.tenants` and `catalog.buckets`, and the read-only `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`, and the read-only `structure.status`, 45 tools, each with its input schema. For example, call `cache.get` with these arguments.
 
 ```json
 {"scope":{"app":"shop","tenant":"acme","bucket":"catalog"},"key":"currency"}
@@ -473,6 +593,7 @@ The listener stays on 127.0.0.1, so a Prometheus server on another host cannot s
 | `PORT` | Listener port, default 43127. The host is fixed. |
 | `BACKPLANE_DATA_DIR` | Data root, default `./var/data` relative to the daemon working directory. |
 | `BACKPLANE_CALLBACK_ORIGINS` | Comma-separated origins besides loopback, such as `https://app.internal:8443`, that RPC callbacks may call. An entry that is not exactly an origin stops startup. |
+| `BACKPLANE_ADMIN_ORIGINS` | Comma-separated origins whose pages may use the admin UI. Empty means `http://127.0.0.1:<PORT>` and `http://localhost:<PORT>`. An entry that is not exactly an origin stops startup. |
 | `BACKPLANE_OTLP` | `1` pushes metrics over OTLP/HTTP. Default `0`. Any other value stops startup. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | The full OTLP metrics URL when `BACKPLANE_OTLP=1`. |
 

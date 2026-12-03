@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
-import { listen } from "../src/server.js";
+import { listen } from "../src/daemon/server.js";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -16,6 +16,7 @@ const names = [
   "BACKPLANE_CALLBACK_ORIGINS",
   "BACKPLANE_OTLP",
   "BACKPLANE_AUTH_MASTER_KEY",
+  "BACKPLANE_ADMIN_ORIGINS",
   "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
 ];
 

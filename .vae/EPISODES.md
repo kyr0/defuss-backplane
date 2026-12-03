@@ -88,21 +88,28 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-11-26T12:04:25Z s=dcdb118f FINDING plans/2026-11-26_12-00_defuss-auth-service.md learn=none: VERIFIED: the probes ran on 2026-11-26 (tmp scripts deleted, no vae:probe lines left); the cited lines were read in this session; vae.py prose findings=0.
 2026-11-26T13:11:56Z s=dcdb118f FINDING README.md, ARCH.md, CHANGELOG.md, examples/linear-clone/README.md, examples/linear-clone/ARCH.md, plans/2026-11-26_12-00_defuss-auth-service.md, .vae/EPISODES.md learn=none: VERIFIED: vae.py prose findings=0 on every page.
 2026-11-26T13:17:03Z s=dcdb118f FINDING plans/2026-11-26_13-14_scheduler-jobs.md learn=none: VERIFIED: vae.py prose findings=0; the cited lines were read on 2026-11-26.
-2026-11-26T14:17:08Z s=dcdb118f FINDING src/tools.ts:authTools, src/tools.ts:Adapter, src/auth.ts:status, src/auth.ts:members, src/client.ts:auth.status, src/client.ts:members learn=test: VERIFIED: tests/auth.test.ts 5 pass. MCP status before and after configure; pages of 2 skip the other tenant's account and end with next null, which shows that 
-2026-11-26T14:17:08Z s=dcdb118f FINDING scripts/consumer.ts, scripts/consumer-equivalence.ts, scripts/consumer-revisions.ts, scripts/consumer-scheduler.ts, scripts/deep/auth.ts, scripts/deep/drivers.ts:mcpTool, scripts/deep/run.ts learn=test: VERIFIED: make e2e passed in the gate run; output/deep.json has 106 steps, 0 failed and 0 gaps; the equivalence check asserts that every listed tool ran.
-2026-11-26T14:17:08Z s=dcdb118f FINDING Makefile:env, scripts/master-key.ts, tests/setup.test.ts learn=test: VERIFIED: tests/setup.test.ts covers the new .env (32-byte base64url key, mode 600), a rerun that changes nothing, an old .env that gains the key, and an empty 
-2026-11-26T14:17:08Z s=dcdb118f FINDING examples/linear-clone/src/server/admin.ts:bot, examples/linear-clone/Makefile:setup, examples/linear-clone/Makefile:bot, examples/linear-clone/tests/cli.test.ts, examples/linear-clone/tests/helpers/daemon.ts learn=test: VERIFIED: tests/cli.test.ts 5 pass. Its own daemon: the first run rotates the helper's bot, keeps the other .env lines and mode 600, the new key works and the o
 2026-11-26T14:17:08Z s=dcdb118f FINDING README.md, ARCH.md, CHANGELOG.md, examples/linear-clone/README.md learn=none: VERIFIED: vae.py prose findings=0; package.json devDependencies list defuss-auth 0.2.0 and defuss-db 3.3.0.
-2026-11-26T15:19:06Z s=dcdb118f DONE fp=3bb6466f2515 cov=92.5% paths=examples/linear-clone/ARCH.md,examples/linear-clone/Makefile,examples/linear-clone/README.md,examples/linear-clone/bun.lock(+27)
-2026-11-26T15:23:43Z s=dcdb118f FAIL tests.e2e.1,backplane.typescript
-2026-11-26T15:24:16Z s=dcdb118f FAIL tests.e2e.1,backplane.typescript
-2026-11-26T15:27:24Z s=dcdb118f FAIL tests.e2e.1,linear-clone.verify
-2026-11-26T15:28:25Z s=dcdb118f FAIL tests.e2e.1
-2026-11-26T15:35:32Z s=dcdb118f DONE fp=aed43fe1e88e cov=92.5% paths=ARCH.md,CHANGELOG.md,README.md,bun.lock(+19)
-2026-11-26T15:35:32Z s=dcdb118f FINDING src/scheduler.ts:methods, src/scheduler.ts:schedulerApi.submit learn=test: VERIFIED: tests/jobs.test.ts: another app's bot gets FORBIDDEN; _hidden and an on.dead _x give INVALID_ARGUMENT; a hook or an _rpc job to example.com gives INVA
-2026-11-26T15:35:32Z s=dcdb118f FINDING src/callbacks.ts:CallbackCall, src/callbacks.ts:call, src/callbacks.ts:send, src/callbacks.ts:serve learn=test: VERIFIED: tests/jobs.test.ts: all 9 endings' tokens verify to schedule null, job null and cause {job, state, run} with run equal to the job's run ID, and the _r
-2026-11-26T15:35:32Z s=dcdb118f FINDING src/client.ts:scheduler.submit, src/client.ts:scheduler.getJob, src/tools.ts:schedulerTools learn=test: VERIFIED: tests/jobs.test.ts MCP test: submit replays equal, getJob equals the RPC value, absent is null, _x is INVALID_ARGUMENT, terminate {job} gives {schedul
-2026-11-26T15:35:32Z s=dcdb118f FINDING tests/jobs.test.ts, tests/http.test.ts, tests/scheduler.test.ts learn=test: VERIFIED: bun test ./tests 64 pass.
-2026-11-26T15:35:32Z s=dcdb118f FINDING scripts/consumer-jobs.ts, scripts/consumer-pool.ts, scripts/e2e.ts, scripts/consumer.ts, scripts/consumer-equivalence.ts, scripts/consumer-revisions.ts, scripts/consumer-scheduler.ts, scripts/deep/drivers.ts, scripts/deep/scheduler.ts learn=test: VERIFIED: the gate's make e2e (see the gate log): consumer-jobs per phase, and the deep report with no failures or gaps.
-2026-11-26T15:35:32Z s=dcdb118f FINDING package.json, bun.lock, examples/linear-clone/bun.lock learn=test: VERIFIED: npm view gave 0.3.0 and 0.1.1; linear-clone verify and its backplane-lock rule pass in the gate.
 2026-11-26T15:35:32Z s=dcdb118f FINDING README.md, ARCH.md, CHANGELOG.md, plans/2026-11-26_13-14_scheduler-jobs.md, .vae/EPISODES.md learn=none: VERIFIED: vae.py prose findings=0.
+2026-11-26T17:09:47Z s=dcdb118f FINDING tests/admins.test.ts audit order learn=none: VERIFIED: the coverage log showed the two lines swapped; three reruns pass.
+2026-11-26T17:09:47Z s=dcdb118f FINDING README.md, ARCH.md, CHANGELOG.md, plans/2026-11-26_16-00_admin-ui.md learn=none: VERIFIED: vae.py prose findings=0.
+2026-11-30T19:10:46Z s=577dc418 FINDING package.json:57 defuss-auth + examples/linear-clone/bun.lock defuss-backplane/defuss-auth learn=none: no evidence how the drift arose; frozen installs and linear-clone.verify already catch lock mismatches
+2026-11-30T19:16:25Z s=577dc418 FINDING plans/2026-11-30_19-12_db-explorer-clone.md:13,14,30 B (evidence) / P (precision) learn=none: plan wording, not a mechanically checkable invariant
+2026-11-30T19:25:17Z s=577dc418 FINDING plans/2026-11-30_19-12_db-explorer-clone.md Ground truth [source]/[layout] B (evidence) / P (precision) learn=none: plan wording, not a mechanically checkable invariant
+2026-11-30T19:25:17Z s=577dc418 FINDING plans/2026-11-30_19-12_db-explorer-clone.md Ground truth [ls var/data] B (evidence) / P (precision) learn=none: plan wording, not a mechanically checkable invariant
+2026-11-30T21:33:18Z s=577dc418 FINDING src/daemon/server.ts:scheduler noted learn=none: A failing catalog note needs a broken catalog store; no deterministic trigger without a test hook.
+2026-11-30T21:33:18Z s=577dc418 FINDING src/apps/apps.ts:importImage learn=none: The window is between two awaits in one request; not reproducible deterministically.
+2026-11-30T21:33:18Z s=577dc418 FINDING src/apps/apps.ts:exportImage push learn=none: Counting listeners needs internals of the stream; the e2e and tests exercise the export path.
+2026-11-30T21:33:18Z s=577dc418 FINDING scripts/deep/explorer.ts:aggregation step learn=none: Test-data error, not a product defect.
+2026-11-30T21:33:18Z s=577dc418 FINDING scripts/e2e-admin.ts:resumes/settled learn=none: Harness timing, now handled in the harness itself.
+2026-11-30T21:33:18Z s=577dc418 FINDING admin/db/complete.ts:57 learn=none: A one-off attribution slip in ported code, not a recurring mechanical pattern.
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:reconcile(known) learn=none: a timing race between a fan-out and a rename; no deterministic reproduction without hooks into the loop
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:add learn=none: needs an index failure on a fresh collection with concurrent documents; covered by reasoning, not a deterministic test
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:reconcile(pending),close + src/daemon/server.ts shutdown learn=none: crash and shutdown timing; not reproducible deterministically in a unit test
+2026-12-01T05:05:18Z s=577dc418 FINDING src/apps/apps.ts:renameTenant + src/auth/auth.ts:moveTenant learn=none: failure injection mid-rename needs a fault hook the code does not have
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:seed,api.reconcile learn=none: validation order; the call's own refusal is covered by existing scope tests
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:update(scheduler) learn=none: rare definition change; reasoning-level
+2026-12-01T05:05:18Z s=577dc418 FINDING src/daemon/server.ts:mirrored changes learn=none: wiring completeness; no rule kind expresses it
+2026-12-01T05:05:18Z s=577dc418 FINDING src/structure/structure.ts:add(scheduler) learn=none: needs an injected pause failure
+2026-12-03T09:58:54Z s=ade869d8 FINDING src/apps/apps.ts:renameTenant learn=none: timing race between an in-flight call's note and the lock; no deterministic trigger without a hook
+2026-12-03T09:58:54Z s=ade869d8 FINDING probe-signin.png learn=none: one-off leftover; hygiene.probes covers vae:probe lines, no rule kind names arbitrary probe files without false positives
+2026-12-03T09:58:54Z s=ade869d8 FINDING CHANGELOG.md:Changed defuss-auth autoJoin + ARCH.md:35 learn=none: doc claim now backed by tests/auth.test.ts; vae.py prose findings=0

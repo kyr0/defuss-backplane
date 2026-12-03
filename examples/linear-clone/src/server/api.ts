@@ -18,7 +18,7 @@ export function faultOf(error: unknown): Fault {
   if (error instanceof NotFound) return { code: "NOT_FOUND", message: error.message };
   if (error instanceof BackplaneError) {
     if (error.code === "REVISION_CONFLICT") return { code: "REVISION_CONFLICT", message: error.message };
-    // VERIFIED: BUSY is the backplane's only 503 code (defuss-backplane src/errors.ts).
+    // VERIFIED: BUSY is the backplane's only 503 code (defuss-backplane src/core/errors.ts).
     if (error.code === "BUSY") return { code: "UNAVAILABLE", message: error.message };
   }
   if (error instanceof TypeError && /fetch|connect/i.test(error.message))

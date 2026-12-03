@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+Fixed upgrades from 0.3.0: an app's sign-in did not open ("Authority configuration mismatch"), so its app failed to start; the daemon now migrates the authority. A schedule made by 0.3.0 had no name in the catalog, so a tenant rename left it behind; `scheduler.get`, `scheduler.list` and a due callback now name its scope.
+
+Added the console's Details panel on the right: a row clicked in any table shows its whole record there, as a property grid when it is flat and as a property tree when it is nested. The logs' Details column is gone; a log entry's arguments and context show in the panel.
+
+Added tenant structure mirroring: every tenant of an app gets the structure of its tenant `default`: collections with their options and indexes, vfs and cache buckets, and CRON schedules, never data. A new tenant gets it before its first write, and a change in `default` reaches every tenant, a dropped collection included. A structural change in another tenant works but logs WARN `structure departure`, and the console asks first. A collision skips that one change for that one tenant and logs an error `ALERT structure collision` with both definitions. New RPC: `tenants.create`, `tenants.rename` (admin), `structure.status` (also MCP) and `structure.reconcile`. The client has `app.tenants.create`, `app.tenants.rename` and `tenant.structure()`. The console has New tenant, Rename and a Structure card per tenant, and marks ALERT log entries.
+
+Added tenant rename: `tenants.rename` moves a tenant's data, logs, schedules, people and agents to a new name. Agents get new API keys, returned once.
+
+Changed: defuss-auth no longer puts every new account into its own tenant `default` (`defaultTenant.autoJoin: false`). Before, a person added to any tenant was also a member of tenant `default`. An app's authority made by 0.3.0 migrates to this setting when it opens, and its accounts keep that grant.
+
+Changed: the linear-clone example's tenant is `default` instead of `vector`.
+
+Added the Database Explorer to the admin console: a clone of defuss-shadcn's explorer on the new `explorer` RPC namespace, which ports its operations to the daemon. Every edit keeps the documents' revision stamps, turning timestamps on and merging a database refresh them, and a console save refuses a document an app changed meanwhile (`REVISION_CONFLICT`). Collections, databases (`.defussdb`) and their documents (JSON, NDJSON, CSV) travel through `/admin/db/transfer`.
+
+Added app delete, export and import at Backplane scope: `apps.remove`, and `/admin/apps/image` for a whole app as one Brotli-compressed `.backplane` image (databases, files, caches, logs, sign-in data, schedules and names). An import refuses an image from a daemon with another auth master key, and a failed import puts the old app back. While an app is deleted, exported or imported, its calls wait for up to 30 seconds and then fail with `BUSY`, and `auth.configure` answers `UNAVAILABLE`. `scheduler.create` and `submit` now fail when the catalog cannot record their scope.
+
+The collection page's toolbar has Import and Export first, and at its end an **Enable features** menu (auto-timestamping, history tracking) and Drop collection. Insert document sits in the collection's header, the revision badge beside its name, and a collection's row in the sidebar shows a "+" on hover that opens Insert document.
+
+Fixed: a new scheduler queue did not show in the sidebar. The scheduler has no empty queues and the catalog records a queue with its first schedule or job, so New queue now asks for the queue's first CRON job. A queue's row in the sidebar shows a "+" on hover for New CRON job.
+
+Fixed: a double-click on the sidebar's edge gave the sidebar a fixed height of at most 520 px. The resizer's reset writes both axes; the console now runs it controlled, sets only the width, and resets it to the stylesheet's width.
+
+The console's sidebar has one level per tenant service (DB Collections, Storage Buckets, Cache Buckets, Scheduler Queues): each label opens its page, a "+" on hover creates a bucket, and the "All ..." entries are gone.
+
+Databases open with a transaction budget of 500,000 operations and 512 MiB, so an index builds over a collection of more than 10,000 documents.
+
+Added `admin/Makefile`: `make start` there builds and starts the daemon, then opens the console in the browser (`$BROWSER`, else `open` or `xdg-open`); `stop`, `status`, `restart` and `log` drive the same daemon as at the root.
+
+Rebuilt the admin UI as a console laid out like Firebase's. The header selects the app, with Backplane first for an admin, and inside an app the tenant, through an autocomplete over the app's tenants. The sidebar is a resizable tree for that scope. Every list is a data grid that pages from the daemon, and folders and schemas are tree grids. A tenant now shows its users, API keys, collections with a Database explorer (MongoDB-style query bar, Extended JSON editor, inferred schema), storage buckets with a file tree (upload, download, delete), cache keys and scheduler queues. Aggregations, indexes, import and export of the explorer are not ported. The console ships defuss-shadcn's full component bundle instead of the admin-dashboard bundle.
+
+Added the catalog of names that hold data, because directory names on disk are one-way: `catalog.apps`, `catalog.tenants` and `catalog.buckets` over RPC and as read-only MCP tools, cut to the caller's apps. Writes, reads that find data, and new users and API keys record their scope; at start the daemon names older directories whose slug is the exact name. Names starting with `_` are never listed.
+
+Added `cache.list`, `db.count`, `db.find` (MongoDB-style filter, sort and projection, translated on the daemon by defuss-db/mongo), `db.replace` and `db.schema` (an inferred JSON Schema) over RPC and MCP, and `delimiter: "/"` for `vfs.list`, which lists one folder level and skips past a folder's keys. MCP lists 44 tools. A signed-in person streams objects through `/admin/vfs/object`, which checks their claims like `/admin/rpc`.
+
+Moved `src/` into one folder per service, with `core/` and `daemon/` beside them; the package entries keep their names.
+
+Breaking: sign-in uses tokens only, on defuss-auth 0.3.0, which removed cookie mode. `auth.configure` refuses a `mode` field, `auth.status` no longer reports one, and registrations saved with a mode open by their origin. `BACKPLANE_ADMIN_AUTH_MODE` is gone, and `/admin/config.json` answers `{ auth }`. The admin UI keeps the refresh token in localStorage through defuss-store, so a reload and a second tab stay signed in in every browser, WebKit over plain HTTP included; the packed e2e checks both in Chromium, Firefox and WebKit. linear-clone drops `AUTH_MODE` and keeps its token the same way, and its e2e runs WebKit against the one instance.
+
+Added the admin UI at `/admin`: the defuss-shadcn admin dashboard with an overview, apps with their members and API keys, the scheduler, logs, bots and admin users, in English and German. People sign in there as admin users, which the new `admins` RPC namespace manages (`create`, `list`, `setAccess`, `setPassword`, `remove`) and `make admin EMAIL=…` creates from the command line. MCP gained the read-only `admins.list`. `account.me()` and `account.apps()` tell any caller who it is and which apps it reaches. New settings: `BACKPLANE_ADMIN_ORIGINS` and `BACKPLANE_ADMIN_AUTH_MODE`.
+
+Permissions come from claims in one place: the RPC guard names the claim each call needs. `Caller` carries its claims instead of `apps` and `admin`, and FORBIDDEN messages name the missing claim.
+
+Fixed: `bots.list` listed revoked bots, because defuss-auth keeps deleted service accounts. `make bot` printed the bot as DSON instead of JSON.
+
 Added one-off jobs on defuss-scheduler 0.3.0: `scheduler(bucket).submit(job)` and `getJob(id)` over RPC, and the MCP tools `scheduler.submit` and `scheduler.getJob`. A job can have a deadline and a follow-up per ending. A follow-up with handler `_rpc` calls the app's RPC function, a hook, and its callback token's `verify` answer carries the `cause`. `CallbackCall` gained `job` and `cause`, and its `schedule` is null for jobs. Callbacks for jobs send `X-Backplane-Job` and no `X-Backplane-Schedule`.
 
 Added user and API key authentication for apps on [defuss-auth](https://github.com/kyr0/defuss-auth) 0.2.0. Each app gets its own authority in `<data root>/auth/<app>`, registered with `auth.configure` and reopened at startup. The app forwards its browser's `/auth/*` routes to `/apps/<app>/auth/*` with its key in `X-Backplane-Key`, and asks `auth.authenticate` who sent each call. `auth.addMember`, `removeMember`, `setPassword`, `createApiKey`, `listApiKeys` and `revokeApiKey` manage accounts without email. Auth needs `BACKPLANE_AUTH_MASTER_KEY`, which `make env` now writes; without it the methods answer `UNAVAILABLE`.

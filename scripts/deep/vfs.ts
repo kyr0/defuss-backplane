@@ -36,6 +36,14 @@ export async function vfsScenario({ ops, rpc, bucket, step }: Ctx) {
     assert.deepEqual(keys, ["list/B", "list/a", "list/b", "list/c", "list/é"]);
     assert.equal((await vfs.list({ prefix: "list/" })).objects.length, 5);
   });
+  await step("a delimiter lists one folder level, each subfolder once", async () => {
+    for (const key of ["tree/a/1", "tree/a/2", "tree/b", "tree/c/d/e"]) await vfs.put(key, "x");
+    const level = await vfs.list({ prefix: "tree/", delimiter: "/" });
+    assert.deepEqual([level.prefixes, level.objects.map((o) => o.key), level.nextAfter], [["tree/a/", "tree/c/"], ["tree/b"], null]);
+    const one = await vfs.list({ prefix: "tree/", delimiter: "/", limit: 1 });
+    assert.deepEqual([one.prefixes, one.objects], [["tree/a/"], []]);
+    for (const key of ["tree/a/1", "tree/a/2", "tree/b", "tree/c/d/e"]) await vfs.delete(key);
+  });
   await step("writes and deletes honor ifRevision", async () => {
     const meta = await vfs.put("cond.txt", "1", { ifRevision: null });
     await rejects(vfs.put("cond.txt", "2", { ifRevision: null }), "REVISION_CONFLICT", 409);

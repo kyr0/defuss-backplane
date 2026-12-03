@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { createBatchSink, createLogger } from "defuss-logs/client";
 import { openFileLogStore } from "defuss-logs/server";
 import { BackplaneError, connectBackplane } from "../src/client.js";
-import { OWN_APP } from "../src/logs.js";
-import { checkedScope, component } from "../src/scope.js";
-import { createServices } from "../src/services.js";
+import { OWN_APP } from "../src/logs/logs.js";
+import { checkedScope, component } from "../src/core/scope.js";
+import { createServices } from "../src/daemon/services.js";
 import { start } from "./daemon.js";
 
 const fault = (promise: Promise<unknown>) =>
@@ -207,7 +207,7 @@ test("a message with line breaks stays one line on the console", () => {
   const child = Bun.spawnSync([
     process.execPath,
     "-e",
-    'import { print } from "./src/log.ts"; print("warn", "HTTP 503 a\\r\\n2026-01-01T00:00:00.000Z INFO forged");',
+    'import { print } from "./src/core/log.ts"; print("warn", "HTTP 503 a\\r\\n2026-01-01T00:00:00.000Z INFO forged");',
   ]);
   expect(child.stderr.toString()).toMatch(/^\S+Z WARN HTTP 503 a\\r\\n2026-01-01T00:00:00\.000Z INFO forged\n$/);
 });

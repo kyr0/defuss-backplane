@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HandlePool } from "../src/pool.js";
+import { HandlePool } from "../src/core/pool.js";
 
 test("active real file handles survive contention, and failed opens allow retries", async () => {
   const dir = await mkdtemp(join(tmpdir(), "backplane-pool-"));
@@ -39,4 +39,34 @@ test("active real file handles survive contention, and failed opens allow retrie
     await pool.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("exclusive waits for a cold open in flight, and gives up with BUSY on a use that does not end", async () => {
+  const order: string[] = [];
+  let opened!: () => void;
+  const opening = new Promise<void>((done) => (opened = done));
+  const pool = new HandlePool(async () => {
+    await opening;
+    return { close: async () => {} };
+  }, 4);
+  // The use passed the gate and queued its open before the exclusive started; the work must run after it.
+  const using = pool.use("app/db", async () => {
+    order.push("use");
+  });
+  const exclusive = pool.exclusive("app", async () => {
+    order.push("work open=" + pool.stats().open);
+  });
+  opened();
+  await Promise.all([using, exclusive]);
+  expect(order).toEqual(["use", "work open=0"]);
+
+  let release!: () => void;
+  const held = pool.use("app/files", () => new Promise<void>((done) => (release = done)));
+  await new Promise((done) => setTimeout(done, 10));
+  await expect(pool.exclusive("app", async () => {}, 50)).rejects.toMatchObject({ code: "BUSY" });
+  // The gate is down again: other uses of the app go on.
+  await pool.use("app/db", async () => {});
+  release();
+  await held;
+  await pool.close();
 });
