@@ -1,11 +1,18 @@
 import { test, expect } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { brotliCompressSync } from "node:zlib";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DSON } from "defuss-dson";
 import { createRpcContext } from "defuss-rpc/client";
 import type { BackplaneApi } from "../src/api.js";
+import { openScheduler } from "defuss-scheduler";
+import { createApps } from "../src/apps/apps.js";
+import { openAuth } from "../src/auth/auth.js";
+import { createCatalog } from "../src/catalog/catalog.js";
+import { appComponent } from "../src/core/scope.js";
+import { createServices } from "../src/daemon/services.js";
 import { start } from "./daemon.js";
 
 const PASSWORD = "correct horse battery staple";
@@ -201,20 +208,39 @@ test("an import that fails part way leaves the old app as it was, and an image r
 }, 60_000);
 
 test("while an export holds the app, its registration stays saved and configure waits its turn", async () => {
-  const { root, image, dataRoot, stop } = await daemon();
+  // In process, without a socket: an unread export then blocks on its stream's own buffers (about 16 KiB) and holds
+  // the app deterministically. Over loopback HTTP the kernel's buffers took the whole image on CI's Linux runner, so
+  // the export there finished before the check (CI run 47095209616).
+  const root = await realpath(await mkdtemp(join(tmpdir(), "backplane-apps-")));
+  const masterKey = new Uint8Array(randomBytes(32));
+  const scheduler = await openScheduler({ directory: join(root, "scheduler") });
+  const auth = await openAuth(root, masterKey, () => {});
+  const catalog = createCatalog(root);
+  const services = createServices(root);
+  const apps = createApps({ root, catalog, scheduler, auth, masterKey, exclusive: services.exclusive });
+  const configure = () =>
+    auth.api.configure({ app: "shop" }, { origin: "http://127.0.0.1:9" }).then(
+      () => "OK",
+      (e: { code?: string }) => e.code ?? String(e),
+    );
   try {
-    await fill(root);
-    // Incompressible files, so the export blocks on the reader and holds the app until the body is read.
-    for (let i = 0; i < 40; i++) await root.vfs.put(at("files"), `big/${i}.bin`, new Uint8Array(randomBytes(100_000)));
-    const exporting = await image.export("shop");
+    expect(await configure()).toBe("OK");
+    // Incompressible bytes, far more than the stream buffers hold.
+    await mkdir(join(root, appComponent("shop")), { recursive: true });
+    await writeFile(join(root, appComponent("shop"), "big.bin"), randomBytes(4_000_000));
+    const exporting = await apps.exportImage("shop");
+    let held = false;
+    for (let i = 0; i < 100 && !held; i++) held = (await configure()) === "UNAVAILABLE" || (await new Promise((done) => setTimeout(done, 20)), false);
+    expect(held).toBe(true);
     await new Promise((done) => setTimeout(done, 300));
+    expect(await configure()).toBe("UNAVAILABLE");
     // A crash now would restart with the app registered, because apps.json still names it.
-    expect(JSON.parse(await readFile(join(dataRoot, "auth", "apps.json"), "utf8"))).toHaveProperty("shop");
-    expect(await code(root.auth.configure({ app: "shop" }, { origin: "http://127.0.0.1:9" }))).toBe("UNAVAILABLE");
-    expect((await exporting.arrayBuffer()).byteLength).toBeGreaterThan(3_000_000);
-    expect(await code(root.auth.configure({ app: "shop" }, { origin: "http://127.0.0.1:9" }))).toBe("OK");
-    expect((await root.auth.status({ app: "shop" })).configured).toBe(true);
+    expect(JSON.parse(await readFile(join(root, "auth", "apps.json"), "utf8"))).toHaveProperty("shop");
+    expect((await new Response(exporting).arrayBuffer()).byteLength).toBeGreaterThan(3_000_000);
+    expect(await configure()).toBe("OK");
+    expect((await auth.api.status({ app: "shop" })).configured).toBe(true);
   } finally {
-    await stop();
+    await Promise.all([auth.close(), catalog.close(), services.close(), scheduler.close()]);
+    await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
