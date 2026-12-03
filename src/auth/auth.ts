@@ -117,8 +117,8 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
     // be a member of the app's `default` tenant, which every other tenant mirrors (structure/structure.ts).
     defaultTenant: { autoJoin: false },
   });
-  /** Opens an app's authority. One made before autoJoin was off (defuss-backplane 0.3.0 and earlier, on defuss-auth's
-   * defaults) has another configuration fingerprint, and defuss-auth opens it only when told the fingerprint it
+  /** Opens an app's authority. One made before autoJoin was off (a development build between defuss-backplane 0.3.0 and
+   * 0.4.0, on defuss-auth's defaults) has another configuration fingerprint, and defuss-auth opens it only when told the fingerprint it
    * migrates from. VERIFIED by tests/auth.test.ts. Why open it once as it was made instead of hard-coding the old
    * fingerprint: the fingerprint is defuss-auth's hash of its own options, which only defuss-auth computes. The
    * migration changes no account: memberships of tenant `default` made before stay. */

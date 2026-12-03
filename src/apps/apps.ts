@@ -158,25 +158,16 @@ export function createApps(deps: AppsDeps) {
       }
     });
   }
-  /** The scheduler scopes the catalog names for the app. */
-  function scheduleScopes(keys: string[]) {
-    return keys
-      .filter((k) => k.startsWith("b"))
-      .map((k) => JSON.parse(k.slice(1)) as string[])
-      .filter((path) => path[2] === "scheduler")
-      .map(([app, tenant, , bucket]) => ({ app: app!, tenant: tenant!, bucket: bucket! }));
-  }
-  async function schedulesOf(keys: string[]): Promise<{ scope: ScheduleRecord["scope"]; schedule: Schedule }[]> {
+  /** The schedules of the app, or of one of its tenants, that still admit runs. Read from the scheduler itself
+   * (defuss-scheduler `listSchedulesOf`), so a schedule whose scope the catalog does not name is found too. */
+  async function schedulesOf(prefix: { app: string; tenant?: string }): Promise<{ scope: ScheduleRecord["scope"]; schedule: Schedule }[]> {
     const out = [];
-    for (const scope of scheduleScopes(keys)) {
-      const queue = scheduler.scope(scope);
-      let cursor: string | null = null;
-      do {
-        const page = await queue.list({ limit: 500, ...(cursor ? { cursor } : {}) } as never);
-        for (const schedule of page.items) if (schedule.state === "active" || schedule.state === "paused") out.push({ scope, schedule });
-        cursor = page.cursor;
-      } while (cursor);
-    }
+    let cursor: string | null = null;
+    do {
+      const page = await scheduler.listSchedulesOf(prefix, { limit: 500, ...(cursor ? { cursor } : {}) });
+      for (const item of page.items) if (item.schedule.state === "active" || item.schedule.state === "paused") out.push(item);
+      cursor = page.cursor;
+    } while (cursor);
     return out;
   }
   const change = (schedule: Schedule) => ({ revision: schedule.revision, requestId: randomBytes(12).toString("hex") });
@@ -225,7 +216,7 @@ export function createApps(deps: AppsDeps) {
         if (!(await known(app))) throw new BackplaneError("NOT_FOUND", "No app " + JSON.stringify(app));
         await locked(app, async (_registration, end) => {
           const keys = await catalog.keysOf(app);
-          await removeSchedules(await schedulesOf(keys));
+          await removeSchedules(await schedulesOf({ app }));
           await rm(dataDir(app), { recursive: true, force: true });
           const dir = authDir(app);
           if (dir) await rm(dir, { recursive: true, force: true });
@@ -260,7 +251,7 @@ export function createApps(deps: AppsDeps) {
           path[1] = to;
           return k[0] + JSON.stringify(path);
         });
-        const schedules = await schedulesOf(oldKeys);
+        const schedules = await schedulesOf({ app, tenant: from });
         const moved = schedules.map(({ scope: s, schedule }) => record({ scope: { ...s, tenant: to }, schedule }));
         const created: { scope: ScheduleRecord["scope"]; schedule: Schedule }[] = [];
         // Each step's undo is registered before the step, so a step that fails half-way is undone too.
@@ -330,7 +321,7 @@ export function createApps(deps: AppsDeps) {
             }
             if (sent !== size) throw new Error("A file changed size during the export: " + path);
           }
-        const schedules = (await schedulesOf(keys)).map(record);
+        const schedules = (await schedulesOf({ app })).map(record);
         await push(frame("R", { registration, catalog: keys, schedules } satisfies Records));
         await push(frame("E", null));
         brotli.end();
@@ -389,7 +380,7 @@ export function createApps(deps: AppsDeps) {
           // Checked again under the lock: a write since the first check made the app exist.
           if (!options.replace && (await known(app))) throw exists_(app);
           const oldKeys = await catalog.keysOf(app);
-          const oldSchedules = await schedulesOf(oldKeys);
+          const oldSchedules = await schedulesOf({ app });
           const dir = authDir(app);
           const aside = join(staging, "old");
           await mkdir(aside, { recursive: true, mode: 0o700 });

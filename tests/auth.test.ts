@@ -152,12 +152,12 @@ test("a restart reopens every registered app, so a proxied login works without c
   }
 }, 60000);
 
-test("an authority made by 0.3.0 (defuss-auth's default tenant options) opens after an upgrade, and its members still sign in", async () => {
+test("an authority made on defuss-auth's default tenant options (development builds before 0.4.0) opens after an upgrade, and its members still sign in", async () => {
   const root = await mkdtemp(join(tmpdir(), "backplane-auth-"));
   const key = masterKey();
   const origin = "http://127.0.0.1:" + (await freePort());
   try {
-    // 0.3.0 opened each app with issuer and audience only, so defuss-auth's default tenant took in every new account.
+    // Those builds opened each app with issuer and audience only, so defuss-auth's default tenant took in every new account.
     const directory = join(await realpath(root), "auth");
     const host = await createAuthHost({ directory, masterKey: new Uint8Array(Buffer.from(key, "base64url")) });
     const made = await host.open("shop", { issuer: "urn:defuss-backplane:shop", audience: "shop" });

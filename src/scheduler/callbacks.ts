@@ -122,8 +122,6 @@ export function startCallbacks(
     origins: ReadonlySet<string>;
     warn: (message: string) => void;
     record: (app: string, outcome: "ok" | "failed" | "rejected", seconds: number) => void;
-    /** Hears of each scope a worker starts serving. */
-    serving?: (scope: Scope) => void;
   },
 ) {
   /** Scopes that `ready` named since their last empty claim. */
@@ -213,7 +211,6 @@ export function startCallbacks(
   }
 
   function serve(scope: Scope, key: string) {
-    options.serving?.(scope);
     const entry = {
       seen: Date.now(),
       running: 0,

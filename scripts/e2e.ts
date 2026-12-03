@@ -24,7 +24,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 const exec = promisify(execFile);
 const tmp = await mkdtemp(join(tmpdir(), "backplane-consumer-"));
-const tarball = await realpath("output/defuss-backplane-0.3.0.tgz");
+const tarball = await realpath("output/defuss-backplane-0.4.0.tgz");
 const fixture = resolve("input/acceptance.json");
 const cli = join(tmp, "node_modules/defuss-backplane/dist/cli.js");
 const consumerScripts = [
@@ -420,7 +420,7 @@ try {
   assert.equal(lines.filter((line) => line === "info listening http://127.0.0.1:" + port).length, daemons);
   assert.equal(lines.filter((line) => line === "info stopping").length, daemons);
   const evidence = {
-    version: "0.3.0",
+    version: "0.4.0",
     platform: process.platform,
     arch: process.arch,
     tarballSha256: createHash("sha256")

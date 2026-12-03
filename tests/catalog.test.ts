@@ -147,22 +147,25 @@ test("a tenant with people but no data is listed, without a bucket", async () =>
   }
 });
 
-test("schedules made before the catalog (0.3.0) get their scope named by a read or a due callback, so a tenant rename moves them", async () => {
+test("schedules made before the catalog (0.3.0) get their scope named at start, so a tenant rename moves them", async () => {
   const root = await mkdtemp(join(tmpdir(), "backplane-catalog-"));
   try {
     // 0.3.0 wrote schedules and jobs into the scheduler's one store and named no scope.
     const old = await openScheduler({ directory: join(root, "scheduler") });
     await old.scope({ app: "shop", tenant: "vector", bucket: "jobs" }).create({ id: "nightly", cron: "0 0 * * *", timezone: "UTC", handler: "work" }, { requestId: "r1" });
-    await old.scope({ app: "shop", tenant: "beta", bucket: "hooks" }).submit({ id: "now", handler: "_rpc", payload: {} }, { requestId: "r2" });
+    await old.scope({ app: "shop", tenant: "beta", bucket: "queue" }).submit({ id: "once", handler: "work" }, { requestId: "r2" });
+    // A scope whose schedules were all removed holds no data, so it gets no name.
+    const gone = old.scope({ app: "shop", tenant: "gone", bucket: "jobs" });
+    const made = await gone.create({ id: "old", cron: "0 0 * * *", timezone: "UTC", handler: "work" }, { requestId: "r3" });
+    await gone.remove("old", { revision: made.revision, requestId: "r4" });
     await old.close();
     const { stop } = await start({ BACKPLANE_DATA_DIR: root });
     try {
       const shop = await connectBackplane({ app: "shop" });
-      expect(await shop.catalog.buckets("vector", "scheduler")).toEqual({ names: [], next: null });
-      expect((await shop.tenant("vector").scheduler("jobs").list()).items.map((s) => s.id)).toEqual(["nightly"]);
-      expect(await shop.catalog.buckets("vector", "scheduler")).toEqual({ names: ["jobs"], next: null });
-      // The dispatcher serves the due `_rpc` job's scope, which no call read.
-      expect(await eventually(async () => (await shop.catalog.buckets("beta", "scheduler")).names.includes("hooks"))).toBe(true);
+      // No call reads them: the start-up pass over the scheduler's scopes names both.
+      expect(await eventually(async () => (await shop.catalog.buckets("vector", "scheduler")).names.includes("jobs"))).toBe(true);
+      expect(await eventually(async () => (await shop.catalog.buckets("beta", "scheduler")).names.includes("queue"))).toBe(true);
+      expect((await shop.catalog.tenants()).names).not.toContain("gone");
       await shop.tenants.rename("vector", "default");
       expect((await shop.tenant("default").scheduler("jobs").list()).items.map((s) => s.id)).toEqual(["nightly"]);
       expect((await shop.tenant("vector").scheduler("jobs").list()).items.filter((s) => s.state === "active")).toEqual([]);

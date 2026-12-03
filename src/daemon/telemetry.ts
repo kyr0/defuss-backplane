@@ -51,7 +51,7 @@ function quiet(write: () => void) {
 export function createTelemetry(options: { root: string; push: boolean; warn: (message: string) => void }) {
   const obs = createO11y({
     serviceName: "defuss-backplane",
-    serviceVersion: "0.3.0",
+    serviceVersion: "0.4.0",
     // The SDK reads the endpoint and headers from OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and _HEADERS. An export gets
     // 1.5 s, so the final one at shutdown still fits the 5 s `make stop` budget after the 3 s request drain.
     ...(options.push && {

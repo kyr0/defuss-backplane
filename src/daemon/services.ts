@@ -20,8 +20,8 @@ export function noted<A extends Methods>(
   holds: Partial<Record<keyof A, (result: never) => boolean>>,
   catalog?: Catalog,
   warn: (line: string) => void = () => {},
-  /** Methods whose scope is noted before the call, and whose call fails when the note does. The scheduler's: its
-   * store lists no scopes, so app delete and images find an app's schedules only through the catalog (apps/apps.ts). */
+  /** Methods whose scope is noted before the call, and whose call fails when the note does. The scheduler's: the
+   * console and the tenant mirror list a queue through the catalog from its first schedule or job on. */
   first: (keyof A)[] = [],
   /** Runs before a write (a method whose `holds` is `always`) with its scope: the tenant structure mirror gives a
    * tenant the catalog does not know yet its default structure first (structure/structure.ts). */

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMcpHttp } from "defuss-mcp/http";
 import { createRpcServer } from "defuss-rpc/server";
-import { openScheduler } from "defuss-scheduler";
+import { openScheduler, type Page, type Scope } from "defuss-scheduler";
 import { createServer, type ServePlugin } from "defuss-serve";
 import { always, createServices, noted } from "./services.js";
 import { createStructure, mirrored, type Structure } from "../structure/structure.js";
@@ -66,8 +66,6 @@ const HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
 };
-/** A schedule that still admits runs. */
-const live = (s: { state: string } | null) => s?.state === "active" || s?.state === "paused";
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 /** Reads at most 1 MiB of a request body; a larger one gets 413 before the protocol sees it, after the rest of the
@@ -165,28 +163,30 @@ export async function listen() {
     if (statuses[code] >= 500) log.error(`transfer failed route=db code=${code} error="${reason(thrown)}"`);
   });
   // In the background: names of data written before the catalog existed, where the directory tells them exactly.
+  // Schedules have no directory: the scheduler lists the scopes that hold one, so a scope from before the catalog
+  // gets its name too, and the mirror and the console see its schedules.
+  async function scheduleScopes() {
+    let named = 0;
+    for (let cursor: string | null = null; ; ) {
+      const page: Page<Scope> = await scheduler!.listScopes({ limit: 500, ...(cursor ? { cursor } : {}) });
+      for (const scope of page.items) await catalog.note("scheduler", scope);
+      named += page.items.length;
+      if (!(cursor = page.cursor)) return named;
+    }
+  }
   const backfilled = catalog
     .backfill()
     .then(({ named, unnamed }) => named + unnamed > 0 && log.info(`catalog backfill named=${named} unnamed=${unnamed}`))
-    .catch((error: Error) => log.warn(`catalog backfill failed error="${error.message}"`));
+    .catch((error: Error) => log.warn(`catalog backfill failed error="${error.message}"`))
+    .then(() => scheduleScopes())
+    .catch((error: Error) => log.warn(`catalog backfill of schedule scopes failed error="${error.message}"`));
   // Then every app with a default tenant reconciles its tenants, which finishes a fan-out a crash cut off.
   const recovered = backfilled.then(() => tenants.recover()).catch((error: Error) => log.warn(`structure recovery failed error="${error.message}"`));
   const rpc = createRpcServer({
     ...services.api,
     scheduler: observeMethods(
       mirrored(
-        // Reads that find a live schedule name their scope too, like every service's reads: a schedule made before the
-        // catalog (0.3.0) is otherwise invisible to tenant rename, app delete, images and the mirror. A removed one is
-        // no data: it would name a deleted app or a renamed tenant again.
-        noted(
-          schedulerApi(scheduler, origins),
-          "scheduler",
-          { create: always, submit: always, get: (r: { state: string } | null) => live(r), list: (r: { items: { state: string }[] }) => r.items.some(live) },
-          catalog,
-          log.warn,
-          ["create", "submit"],
-          (scope) => tenants.seed(scope),
-        ),
+        noted(schedulerApi(scheduler, origins), "scheduler", { create: always, submit: always }, catalog, log.warn, ["create", "submit"], (scope) => tenants.seed(scope)),
         tenants,
         [],
         {
@@ -457,8 +457,6 @@ export async function listen() {
     origins,
     warn: log.warn,
     record: telemetry.callback,
-    // A scope with due callbacks holds schedules or jobs, so it gets its name, even one made before the catalog.
-    serving: (scope) => void catalog.note("scheduler", scope).catch((error: Error) => log.warn(`catalog note failed error="${error.message}"`)),
   });
   const maintenance = setInterval(() => {
     for (const [name, run] of [["auth", () => auth.maintain()], ["bots", () => bots.maintain()]] as const)

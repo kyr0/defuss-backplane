@@ -140,7 +140,7 @@ export const isReadMethod = (method: string) => READS.has(method);
 export function makeTools(rpc: Pick<RpcServer, "fetch">) {
   const compile = ajvValidator();
   const tools = createMcpApi(
-    { name: "defuss-backplane", version: "0.3.0" },
+    { name: "defuss-backplane", version: "0.4.0" },
     {
       compile: (schema) => {
         const validate = compile(schema);

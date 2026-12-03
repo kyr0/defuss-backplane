@@ -306,7 +306,7 @@ The console reads and writes objects through `/admin/vfs/object`, the same trans
 
 ## Names of apps, tenants and buckets
 
-Directory names on disk are one-way (a slug and a hash), so the daemon keeps a catalog of the names that hold data, in `<data root>/_backplane/catalog`. A write records its app, tenant and bucket; a read that finds something records them too, and so does adding a user or an API key to a tenant. At start the daemon names data written before the catalog existed where a directory's slug is the exact name; other old directories get their name with their next write. Schedules have no directory: one made before the catalog gets its scope's name when a call lists or gets it, or when its callback comes due. Until then a tenant rename, an app delete and an image do not see it.
+Directory names on disk are one-way (a slug and a hash), so the daemon keeps a catalog of the names that hold data, in `<data root>/_backplane/catalog`. A write records its app, tenant and bucket; a read that finds something records them too, and so does adding a user or an API key to a tenant. At start the daemon names data written before the catalog existed where a directory's slug is the exact name; other old directories get their name with their next write. Schedules have no directory, so at start the daemon also names every scope the scheduler lists, and schedules from before the catalog get their names too.
 
 ```ts
 const shopApp = await connectBackplane({ app: "shop" });
