@@ -71,6 +71,11 @@ RULES += [
                 " && grep -q \"version: \\\"$v\\\"\" scripts/e2e.ts && grep -qF \"defuss-backplane-$v.tgz\" scripts/e2e.ts"
                 " && grep -q \"serviceVersion: \\\"$v\\\"\" src/daemon/telemetry.ts",
      "claim": "the MCP server version, the telemetry service version and the packed-consumer tarball follow package.json"},
+    # A bare `logs` line from bun's template once ignored admin/logs/, so CI's checkout lacked a console module the
+    # local tree had (VERIFIED 2026-12-03, run 47091371343).
+    {"id": "backplane.no-ignored-sources", "kind": "command",
+     "command": "test -z \"$(git ls-files --others --ignored --exclude-standard -- admin src scripts tests examples/linear-clone/src examples/linear-clone/tests examples/linear-clone/scripts | grep -v node_modules)\"",
+     "claim": "no source, test or script file is hidden by .gitignore, so a clean checkout builds what the local tree does"},
     # The repository has one gate, so the example's own verbs run here, its browser e2e included.
     {"id": "linear-clone.verify", "kind": "command", "timeout_s": 1200,
      "command": "make -C examples/linear-clone setup verify",
