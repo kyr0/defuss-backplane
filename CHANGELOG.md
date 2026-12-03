@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+The daemon's root URL `/` redirects to the admin console at `/admin/`; it answered 404 before.
+
 Fixed: an app's sign-in that a development build after 0.3.0 made, while defuss-auth still put every account into tenant `default`, did not open ("Authority configuration mismatch"), so the app failed to start; the daemon now migrates it. A schedule written by 0.3.0 had no name in the catalog, so a tenant rename left it behind. On defuss-scheduler 0.4.0 the daemon now names every scope the scheduler lists at start, and app delete, export and tenant rename read an app's schedules from the scheduler.
 
 Added the console's Details panel on the right: a row clicked in any table shows its whole record there, as a property grid when it is flat and as a property tree when it is nested. The logs' Details column is gone; a log entry's arguments and context show in the panel.

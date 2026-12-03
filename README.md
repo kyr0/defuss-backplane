@@ -233,7 +233,7 @@ App names for auth are lowercase letters, digits, `-` and `_`, and tenant names 
 
 Inside `admin/`, `make start` builds and starts the daemon, then opens the console in your browser: `$BROWSER` when set, else `open` on macOS and `xdg-open` elsewhere; `make start BROWSER=` opens nothing. `make stop`, `make status`, `make restart` and `make log` there drive the same daemon as at the root. VERIFIED by `scripts/e2e-admin-start.ts`, which `make e2e` runs: Chromium loads the URL that `make start` opened and shows the sign-in page.
 
-The daemon serves an admin console at `http://127.0.0.1:43127/admin/`, laid out like the Firebase console:
+The daemon serves an admin console at `http://127.0.0.1:43127/admin/`, and its root URL `http://127.0.0.1:43127/` leads there. The console is laid out like the Firebase console:
 
 - The header selects the scope. The app select lists every app that holds data or that your account reaches, with **Backplane** first for an admin. Inside an app, the tenant field is an autocomplete over the app's tenants: typing narrows them by prefix, and Enter opens a typed name even before it holds data.
 - The sidebar is a tree for that scope. Inside a tenant, each service is one group of its buckets: **DB Collections**, **Storage Buckets**, **Cache Buckets** and **Scheduler Queues**. A group's label opens the service's page, and a "+" beside it, shown on hover, creates a bucket. A collection's row shows its document count and whether it keeps history and stamps writes. Drag the sidebar's edge or move it with the arrow keys; the console keeps the width.

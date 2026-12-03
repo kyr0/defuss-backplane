@@ -171,6 +171,20 @@ test("authenticated discovery, shared RPC/MCP calls and loopback HTTP policy", a
   }
 }, 30000);
 
+test("the root URL sends a browser to the admin console, behind the same Host check", async () => {
+  const { daemon, stop } = await start();
+  try {
+    for (const method of ["GET", "HEAD"]) {
+      const root = await fetch(daemon.url + "/", { method, redirect: "manual" });
+      expect([root.status, root.headers.get("location")]).toEqual([302, "/admin/"]);
+    }
+    expect((await fetch(daemon.url + "/", { redirect: "manual", headers: { Host: "untrusted.example" } })).status).toBe(403);
+    expect((await fetch(daemon.url + "/", { method: "POST" })).status).toBe(405);
+  } finally {
+    await stop();
+  }
+});
+
 test("VFS objects stream past the body limit and share revisions with RPC and MCP", async () => {
   const { daemon, headers, agent, stop } = await start();
   const scope = { app: "shop", tenant: "acme", bucket: "media" };

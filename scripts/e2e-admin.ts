@@ -109,7 +109,9 @@ async function open(target: Browser | BrowserContext) {
     // An RPC problem names its call, which the path alone does not.
     if (r.status() >= 400 && !allowed.has(key)) problems.push("http: " + key + " " + (r.request().postData() ?? "").slice(0, 160));
   });
-  await page.goto(base + "/admin/");
+  // Every page opens at the daemon's root URL, which leads the browser to the console.
+  await page.goto(base + "/");
+  assert.equal(new URL(page.url()).pathname, "/admin/");
   /** Allows one HTTP error while `step` runs. */
   async function allow(status: number, path: string, step: () => Promise<unknown>) {
     const key = status + " " + path;

@@ -397,6 +397,9 @@ export async function listen() {
       guarded("mcp", [{ path: "/mcp" }], (r) => call(r, true)),
       guarded("vfs-object", [{ path: "/vfs/object" }], transfers.object),
       guarded("files", [{ path: "/files", prefix: true }], transfers.files),
+      // The console's address is /admin/, where its assets, config and RPC live; the root only points a browser there.
+      // Why a redirect and not the page at both URLs: the page's relative paths and hash routes assume /admin/.
+      local("root", [{ path: "/", methods: ["GET", "HEAD"] }], () => new Response(null, { status: 302, headers: { location: "/admin/" } })),
       // A supervisor polls the probes without the key. They report only pass or fail per check; /metrics names apps.
       local("probes", ["/health", "/healthz", "/livez", "/readyz"].map((path) => ({ path })), telemetry.obs.fetch),
       // The metrics name every app, so an app's bot sees the lines of its apps and those that name no app.
