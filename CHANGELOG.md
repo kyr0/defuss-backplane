@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Added WebRTC signaling rooms per tenant, on by default: room protocol v1 of defuss-webrtc over HTTP through an app's proxy (`shopApp.webrtc.proxy({ tenant, path?, serverPassword? })`), the RPC namespace `webrtc` (`acme.webrtc.rooms`, `create`, `join`, `state`, `inspect`, `offer`, `answer`, `leave`), and the read-only MCP tools `webrtc.rooms` and `webrtc.inspect`. Rooms live in memory. `BACKPLANE_WEBRTC=0` switches the service off, with no namespace, tool or route. The daemon's `/apps` plugin is now named `hosted`, as it carries sign-in and signaling: `serve` diagnostics and the `endpoint` label of `http_server_request_duration` say `hosted` where they said `auth`.
+
+Fixed: an app image that ended inside a file could crash the daemon. The import removed its staging directory while the file it was writing was still opening, and that open's error (ENOENT or EINVAL) had no listener. The import now closes the file first and answers 400.
+
 ## 0.4.0
 
 The daemon's root URL `/` redirects to the admin console at `/admin/`; it answered 404 before.

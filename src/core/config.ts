@@ -58,3 +58,10 @@ export function authMasterKey() {
 }
 /** OTLP push is off unless BACKPLANE_OTLP is 1, so metrics leave the host only when the operator opts in. */
 export const otlpEnabled = () => flag("BACKPLANE_OTLP");
+/** WebRTC signaling rooms are on unless BACKPLANE_WEBRTC is 0: they hold nothing beyond 120 s and reach no data, so
+ * the default serves apps that expect them. Any value but unset, 0 or 1 stops startup, so a typo never hides them. */
+export function webrtcEnabled() {
+  const value = process.env.BACKPLANE_WEBRTC ?? "";
+  if (!["", "0", "1"].includes(value)) throw new Error("BACKPLANE_WEBRTC must be 0 or 1");
+  return value !== "0";
+}

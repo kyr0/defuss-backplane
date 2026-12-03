@@ -89,6 +89,8 @@ test("authenticated discovery, shared RPC/MCP calls and loopback HTTP policy", a
       "vfs.head",
       "vfs.list",
       "vfs.put",
+      "webrtc.inspect",
+      "webrtc.rooms",
     ]);
     const scope = { app: "shop", tenant: "acme", bucket: "catalog" };
     const call = (name: string, args: Record<string, unknown>) =>

@@ -38,8 +38,9 @@ const consumerScripts = [
   "consumer-auth.ts",
   "consumer-jobs.ts",
   "consumer-pool.ts",
+  "consumer-webrtc.ts",
   "e2e-admin.ts",
-  ...["run", "drivers", "kit", "auth", "cache", "catalog", "db", "explorer", "logs", "scheduler", "vfs", "http", "big", "video"].map((m) => `deep/${m}.ts`),
+  ...["run", "drivers", "kit", "auth", "cache", "catalog", "db", "explorer", "logs", "scheduler", "vfs", "webrtc", "http", "big", "video"].map((m) => `deep/${m}.ts`),
 ];
 const bot = randomBytes(32).toString("hex");
 const masterKey = randomBytes(32).toString("base64url");
@@ -120,7 +121,7 @@ async function runPhase(
     const modules: { moduleName: string }[] = JSON.parse(schema.stdout);
     assert.deepEqual(
       modules.map((item) => item.moduleName).sort(),
-      ["account", "admins", "apps", "auth", "bots", "cache", "callbacks", "catalog", "db", "explorer", "logs", "scheduler", "structure", "tenants", "vfs"],
+      ["account", "admins", "apps", "auth", "bots", "cache", "callbacks", "catalog", "db", "explorer", "logs", "scheduler", "structure", "tenants", "vfs", "webrtc"],
     );
     if (scheduling) {
       const { stdout } = await exec(peer, ["consumer-scheduler.ts", phase], {
@@ -250,6 +251,10 @@ async function runPhase(
     // Jobs pulled by a Node.js and a Bun worker process with the app's bot key, with a hook per ending.
     const jobs = await exec(runtime, ["consumer-jobs.ts", phase], { cwd: tmp, env, timeout: 90000 });
     observed.push({ daemon: runtime, ...JSON.parse(jobs.stdout.trim().split("\n").at(-1) ?? "{}") });
+    // Signaling rooms through an app's proxy: defuss-webrtc's conformance suite, open and with a server password, under
+    // Node.js, which the suite needs; two Chromium peers pair through it once.
+    const rtc = await exec("node", ["consumer-webrtc.ts", phase, ...(phase === "node-first" ? ["browser"] : [])], { cwd: tmp, env, timeout: 300000 });
+    observed.push({ daemon: runtime, ...JSON.parse(rtc.stdout.trim().split("\n").at(-1) ?? "{}") });
     // The admin UI the packed daemon serves, in real browsers.
     if (ui) {
       const admin = await exec("node", ["e2e-admin.ts", phase, ui, resolve("output")], { cwd: tmp, env, timeout: 600000 });
@@ -321,6 +326,7 @@ try {
         "defuss-serve": "0.5.0",
         "defuss-scheduler": "0.3.0",
         "defuss-multicore": "0.1.1",
+        "defuss-webrtc": "0.2.0",
       },
     }),
   );

@@ -92,6 +92,7 @@ An app service connects once and then uses any of these services in any tenant. 
 | Logs | `shopApp.logs()` for the app, `acme.logs()` for the tenant | One log for the app and one per tenant, filtered by level and time. A [defuss-logs](https://github.com/kyr0/defuss-logs) logger writes into them in batches. | [Logs](#logs) |
 | Scheduler | `acme.scheduler(bucket)` | Cron schedules with time zones, retries and run history, and one-off jobs with deadlines and a hook per ending. At each run the daemon calls one of your RPC functions, or a worker of yours takes the run. | [Scheduling](#scheduling) |
 | Auth | `shopApp.auth` to register, `acme.auth` per tenant | Your app's users, who sign in with email and password, and API keys for agents. Each call to your app is checked against live state. | [Authentication](#authentication) |
+| Signaling | `shopApp.webrtc.proxy(...)` for browsers, `acme.webrtc` per tenant | WebRTC rooms where peers exchange offers and answers until each holds a direct data channel to the others. Rooms live in memory and end with their last member. | [WebRTC signaling](#webrtc-signaling) |
 
 Cache, documents and files take a revision on writes, so two writers cannot overwrite each other unnoticed ([Conditional writes](#conditional-writes)). Over RPC, cache values, documents and log arguments keep native types such as dates, binary data and bigints. Scheduler payloads and results are JSON.
 
@@ -101,8 +102,9 @@ Cache, documents and files take a revision on writes, so two writers cannot over
 | MCP tools | Agents. `make mcp-config` writes their client entry. | `/mcp` |
 | Plain HTTP | File streams, probes and metrics | `/vfs/object`, `/files`, `/readyz`, `/metrics` |
 | Auth routes | Your app's proxy for its browser's sign-in | `/apps/<app>/auth/*` |
+| Signaling routes | Your app's proxy for its browsers' rooms | `/apps/<app>/webrtc/<tenant>/v1/*` |
 
-Every route needs the root key or a bot key, except the probes and the auth routes, which want your app's key in `X-Backplane-Key`. The daemon listens on 127.0.0.1 only.
+Every route needs the root key or a bot key, except the probes and the auth and signaling routes, which want your app's key in `X-Backplane-Key`. The daemon listens on 127.0.0.1 only.
 
 ## Security
 
@@ -228,6 +230,44 @@ const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("
 Agents debug sign-in over MCP with five read-only tools: `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`. They show no password, session or key secret, and a bot reads only its own apps. Every call that creates or changes an account, a key or a bot stays RPC-only. Why not MCP for those too: a new key or password would land in the agent's transcript, and whoever holds the root key makes them over RPC. VERIFIED by tests/auth.test.ts.
 
 App names for auth are lowercase letters, digits, `-` and `_`, and tenant names letters, digits, `-` and `_` up to 48 characters; others get `INVALID_ARGUMENT`. Without `BACKPLANE_AUTH_MASTER_KEY`, every auth, bot and admin user call but `auth.status` answers `UNAVAILABLE`.
+
+## WebRTC signaling
+
+Peers of your app meet in named rooms and exchange WebRTC offers and answers until each holds a direct data channel to every other one. The backplane serves room protocol v1 of [defuss-webrtc](https://github.com/kyr0/defuss-webrtc) (`server/PROTOCOL.md`): the joiner offers to every member, members answer the offers addressed to them, and polling the room is the presence heartbeat. Rooms belong to a tenant, so `acme`'s `lobby` is not another tenant's. They live in memory: members silent for 90 s are dropped, signals older than 120 s are deleted, the oldest remaining member becomes moderator when the moderator leaves, and a room ends with its last member. A restart empties every room, and peers rejoin.
+
+```mermaid
+flowchart LR
+  a["Browser A"] -->|"/webrtc/v1/* room protocol"| app["Your app's listener"]
+  b["Browser B"] -->|"/webrtc/v1/* room protocol"| app
+  app -->|"/apps/APP/webrtc/TENANT/v1/* with X-Backplane-Key"| backplane["defuss-backplane"]
+  a <-.->|"WebRTC data channel"| b
+```
+
+```ts
+// Browsers use tenant acme's rooms at <app origin>/webrtc.
+const server = createServer({ host: "127.0.0.1", port: 3000, plugins: [shopApp.webrtc.proxy({ tenant: "acme" })] });
+// Or pick the tenant per request, for example from your own session, and require a server password.
+shopApp.webrtc.proxy({ tenant: (request) => tenantOf(request), serverPassword: process.env.ROOMS_PASSWORD });
+```
+
+`webrtc.proxy({ tenant, path?, serverPassword? })` is a defuss-serve plugin that mounts at `path`, default `/webrtc`, and forwards to the daemon with the app's key. Browser code written for defuss-webrtc's room server works unchanged with the base URL `<app origin>/webrtc`, as in the section "Through a room server" of its README. The answers carry the reference server's statuses, error codes and messages, CORS included. VERIFIED: `make e2e` runs defuss-webrtc's conformance suite through a packed app's proxy, once open and once with a server password, and two Chromium pages pair through it and exchange a message. With `serverPassword`, every request must send it percent-encoded in `X-Server-Password`, checked before anything else. A room created with a `password` wants it in `X-Room-Password` on every later request.
+
+A backend or a bot signals over RPC with `acme.webrtc`. A protected room takes its password as `password` in each input.
+
+| Call on `acme.webrtc` | What it does |
+| --- | --- |
+| `rooms()` | The tenant's rooms by creation time: name, member count and whether a password protects the room. |
+| `create(room, { peerId, nickname, password? })` | Creates the room with the caller as its moderator. A `password` protects it for its whole life. |
+| `join(room, { peerId, nickname, offers })` | Joins with one offer `{ to, bundle }` per member. Nothing is stored unless every offer is valid. |
+| `state(room, { peerId? })` | Members, offers and answers. `peerId` names the caller, and the call is its heartbeat. |
+| `offer(room, { from, to, bundle })` | A late offer from one member to another, to repair their pair. |
+| `answer(room, { from, to, sessionId, bundle })` | Answers a stored offer, which it consumes. The same answer twice changes nothing. |
+| `leave(room, { peerId })` | Removes the member and its signals. |
+| `inspect(room)` | Members and how many offers and answers wait, without the signals and without a heartbeat. |
+
+A fault's message starts with the protocol's code, such as `ROOM_NOT_FOUND: Room "lobby" does not exist`, and its status gives the backplane code: `INVALID_ARGUMENT` (400), `UNAUTHORIZED` (401), `NOT_FOUND` (404) or `ALREADY_EXISTS` (409). Agents get two read-only tools, `webrtc.rooms` and `webrtc.inspect`. They never return a signal, because offers and answers carry ICE candidates with the peers' IP addresses, and an agent cannot complete a WebRTC connection anyway. VERIFIED by tests/webrtc.test.ts.
+
+`BACKPLANE_WEBRTC=0` switches the service off. The daemon then serves no `webrtc` RPC namespace, no `webrtc.*` tool and no signaling route, so calls fail with `NOT_FOUND`.
 
 ## Admin UI
 
@@ -542,7 +582,7 @@ Configure the agent's Streamable HTTP transport with endpoint `http://127.0.0.1:
 
 The file is gitignored and written with mode 600, because it holds the bot key. Entries of other servers stay; linear-clone's `make mcp-config` adds its own entry to the same file. The packed-consumer test connects from a file that `make mcp-config` wrote for its throwaway daemon.
 
-Tool discovery lists the fifteen cache and document operations (with `cache.list`, `db.count`, `db.find`, `db.replace` and `db.schema`), `vfs.put`, `vfs.get`, `vfs.head`, `vfs.list` and `vfs.delete`, `logs.write` and `logs.read`, the fourteen `scheduler.` tools for schedules and jobs, the read-only `catalog.apps`, `catalog.tenants` and `catalog.buckets`, and the read-only `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`, and the read-only `structure.status`, 45 tools, each with its input schema. For example, call `cache.get` with these arguments.
+Tool discovery lists the fifteen cache and document operations (with `cache.list`, `db.count`, `db.find`, `db.replace` and `db.schema`), `vfs.put`, `vfs.get`, `vfs.head`, `vfs.list` and `vfs.delete`, `logs.write` and `logs.read`, the fourteen `scheduler.` tools for schedules and jobs, the read-only `catalog.apps`, `catalog.tenants` and `catalog.buckets`, and the read-only `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`, the read-only `structure.status`, and the read-only `webrtc.rooms` and `webrtc.inspect`, 47 tools, each with its input schema. For example, call `cache.get` with these arguments.
 
 ```json
 {"scope":{"app":"shop","tenant":"acme","bucket":"catalog"},"key":"currency"}
@@ -573,7 +613,7 @@ A probe returns `{"service":"defuss-backplane","status":"pass","checks":[{"name"
 | Prometheus name | Kind | Labels | Measures |
 | --- | --- | --- | --- |
 | `backplane_operation_duration` | histogram, seconds | `module` (cache, db, vfs, logs or scheduler), `method`, `app`, `code` (`OK` or an error code) | Each service call over RPC and MCP. `_count` gives calls and faults per app. |
-| `http_server_request_duration` | histogram, seconds | `endpoint` (rpc, mcp, vfs-object, files, probes, metrics, or `http` for the listener's own 403 and 404), `http_request_method`, `http_response_status_code` | Time until the response headers, so a streamed body's transfer time is not included. |
+| `http_server_request_duration` | histogram, seconds | `endpoint` (rpc, mcp, vfs-object, files, probes, metrics, hosted for the auth and signaling routes, admin, root, or `http` for the listener's own 403 and 404), `http_request_method`, `http_response_status_code` | Time until the response headers, so a streamed body's transfer time is not included. |
 | `backplane_storage_free` | gauge, bytes | none | Space available on the data root's volume. |
 | `backplane_store_handles` | gauge | `module` (cache, db, vfs or logs), `state` (busy or idle) | Open store handles. A module keeps at most 32 and answers `BUSY` beyond that. |
 | `backplane_http_active` | gauge | `kind` (requests, streams or uploads) | Requests in progress, response bodies streaming and request bodies arriving. |
@@ -595,6 +635,7 @@ The listener stays on 127.0.0.1, so a Prometheus server on another host cannot s
 | `BACKPLANE_CALLBACK_ORIGINS` | Comma-separated origins besides loopback, such as `https://app.internal:8443`, that RPC callbacks may call. An entry that is not exactly an origin stops startup. |
 | `BACKPLANE_ADMIN_ORIGINS` | Comma-separated origins whose pages may use the admin UI. Empty means `http://127.0.0.1:<PORT>` and `http://localhost:<PORT>`. An entry that is not exactly an origin stops startup. |
 | `BACKPLANE_OTLP` | `1` pushes metrics over OTLP/HTTP. Default `0`. Any other value stops startup. |
+| `BACKPLANE_WEBRTC` | `0` switches WebRTC signaling off: no `webrtc` namespace, tool or route. Unset or `1` keeps it on. Any other value stops startup. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | The full OTLP metrics URL when `BACKPLANE_OTLP=1`. |
 
 App, tenant and bucket identifiers accept 1 to 48 valid UTF-8 bytes, and an app name must not start with `_`. Each appears on disk as a lowercase slug in its own script, `-` and 8 hex digits of its hash, such as `acme-gmbh-033aedd8` for `Acme GmbH`. Cache keys and file keys accept 1 to 1,024 valid UTF-8 bytes. Stop the service with `SIGTERM` or `SIGINT`. To back up the whole service, stop writers, shut down the daemon, then copy the data root. An application's own authentication determines which tenant it passes to the service.

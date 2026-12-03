@@ -21,6 +21,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { createBrotliCompress, createBrotliDecompress, constants } from "node:zlib";
 import { DSON } from "defuss-dson";
 import type { Definition, Scheduler, Schedule } from "defuss-scheduler";
@@ -30,8 +31,8 @@ import type { Catalog } from "../catalog/catalog.js";
 import type { AuthService } from "../auth/auth.js";
 import { definitionOf } from "../scheduler/scheduler.js";
 
-const MAGIC = "defuss-backplane image 1\n";
 type Registration = { origin: string };
+const MAGIC = "defuss-backplane image 1\n";
 type ScheduleRecord = { scope: { app: string; tenant: string; bucket: string }; definition: Definition; paused: boolean };
 type Manifest = { format: 1; app: string; exportedAt: string; key: string | null };
 type Records = { registration: Registration | null; catalog: string[]; schedules: ScheduleRecord[] };
@@ -360,10 +361,10 @@ export function createApps(deps: AppsDeps) {
             const target = join(staging, base, path);
             if (!target.startsWith(join(staging, base) + sep) || path.split("/").includes("..")) throw new TypeError("The image is damaged: a path leaves its directory");
             await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-            const out = createWriteStream(target, { mode: 0o600 });
-            for await (const part of reader.bytes(size)) if (!out.write(part)) await once(out, "drain");
-            out.end();
-            await once(out, "close");
+            // Why pipeline and not write and drain by hand: an image that ends inside this file must close the file before
+            // `finally` removes the staging directory. A file still opening then failed with ENOENT or EINVAL, and with
+            // no listener attached that error crashed the daemon.
+            await pipeline(reader.bytes(size), createWriteStream(target, { mode: 0o600 }));
             files++;
           } else throw new TypeError("The image is damaged: a second manifest");
         }

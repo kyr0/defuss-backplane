@@ -21,6 +21,7 @@ import { authScenario } from "./auth.ts";
 import { schedulerScenario } from "./scheduler.ts";
 import { videoScenario } from "./video.ts";
 import { vfsScenario } from "./vfs.ts";
+import { webrtcScenario } from "./webrtc.ts";
 import { mcpOps, mcpTool, recorded, rpcOps, schemaPaths, used } from "./drivers.ts";
 import { context, type Ctx, results } from "./kit.ts";
 
@@ -80,6 +81,12 @@ try {
       client,
       base: server.url.replace(/\/mcp$/, ""),
       run: flags.run,
+      tool: mcpTool(agent),
+    });
+  // Peers signal over RPC or HTTP and MCP only reads rooms, so the scenario runs once, with the typed client.
+  if (!only || only.includes("webrtc"))
+    await webrtcScenario(context("webrtc", { ops: rpc, rpc, own: own.rpc, callbacks, app: flags.app, tenant: flags.tenant, bucket: `webrtc-${flags.run}` }, "rpc"), {
+      client,
       tool: mcpTool(agent),
     });
   // The console's explorer and app lifecycle are RPC-only, as plain defuss-rpc calls, so they run once.

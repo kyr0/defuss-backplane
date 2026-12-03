@@ -186,6 +186,11 @@ try {
   await read("db.count", { request: {} }, () => tenant.db(scope.bucket).count());
   await read("cache.list", { page: { limit: 10 } }, () => tenant.cache(scope.bucket).list({ limit: 10 }));
   await read("structure.status", {}, () => tenant.structure(), { scope: members });
+  // Signaling rooms: a room made over RPC, read through both transports; inspecting sends no heartbeat, so both match.
+  await tenant.webrtc.create("twin", { peerId: "a", nickname: "A" });
+  await read("webrtc.rooms", {}, () => tenant.webrtc.rooms(), { scope: members });
+  await read("webrtc.inspect", { room: "twin" }, () => tenant.webrtc.inspect("twin"), { scope: members });
+  await tenant.webrtc.leave("twin", { peerId: "a" });
   // Every tool the server lists ran through both transports.
   assert.deepEqual([...called].sort(), names);
   process.stdout.write(JSON.stringify({ phase, equivalent: called.size }) + "\n");

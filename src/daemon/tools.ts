@@ -134,10 +134,13 @@ const READS = new Set([
   "buckets",
   "find",
   "schema",
+  "rooms",
+  "inspect",
 ]);
 export const isReadMethod = (method: string) => READS.has(method);
 
-export function makeTools(rpc: Pick<RpcServer, "fetch">) {
+/** `webrtc` adds the signaling tools; a daemon with the service off lists none. */
+export function makeTools(rpc: Pick<RpcServer, "fetch">, options: { webrtc?: boolean } = {}) {
   const compile = ajvValidator();
   const tools = createMcpApi(
     { name: "defuss-backplane", version: "0.4.0" },
@@ -448,6 +451,7 @@ export function makeTools(rpc: Pick<RpcServer, "fetch">) {
   logTools(tool);
   schedulerTools(tool);
   authTools(tool);
+  if (options.webrtc) webrtcTools(tool);
   return tools;
 }
 
@@ -760,5 +764,40 @@ function schedulerTools(
         additionalProperties: false,
       },
     },
+  );
+}
+
+/** The signaling tools only read, and never return a signal: offers and answers carry ICE candidates with the peers' IP
+ * addresses, which would land in the agent's transcript, and an agent cannot complete a WebRTC connection anyway.
+ * Peers signal over RPC or the app's proxy. A protected room needs its password here too. */
+function webrtcTools(
+  tool: (name: string, description: string, fields: Record<string, object>, optional?: string[], adapter?: Adapter) => void,
+) {
+  const tenant = {
+    type: "object",
+    properties: { app: text, tenant: text },
+    required: ["app", "tenant"],
+    additionalProperties: false,
+  };
+  tool(
+    "webrtc.rooms",
+    "List a tenant's WebRTC signaling rooms by creation time: name, member count and whether a password protects the room. Rooms live in memory and end with their last member.",
+    {},
+    [],
+    { scope: tenant },
+  );
+  tool(
+    "webrtc.inspect",
+    "Show one room's members (peer ID, nickname, role, joined and last seen in epoch ms) and how many offers and answers wait, without the signals. A protected room needs its password.",
+    {
+      room: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
+      input: {
+        type: "object",
+        properties: { password: { type: "string", maxLength: 256 } },
+        additionalProperties: false,
+      },
+    },
+    ["input"],
+    { scope: tenant },
   );
 }

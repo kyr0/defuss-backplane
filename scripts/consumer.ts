@@ -88,6 +88,8 @@ try {
     "vfs.head",
     "vfs.list",
     "vfs.put",
+    "webrtc.inspect",
+    "webrtc.rooms",
   ]);
   const curlApp = await connectBackplane({ app: "curl" });
   assert.deepEqual(await curlApp.tenant("local").cache("items").get("hello"), {

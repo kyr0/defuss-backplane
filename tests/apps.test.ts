@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { brotliCompressSync } from "node:zlib";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DSON } from "defuss-dson";
@@ -171,15 +171,17 @@ test("only an admin manages apps, and an image needs the daemon's master key", a
   }
 }, 60_000);
 
-/** An image written by hand: the format of src/apps/apps.ts, with the records given. */
+/** One frame of the image format of src/apps/apps.ts. */
+function frame(type: string, head: unknown) {
+  const text = Buffer.from(DSON.stringify(head));
+  const top = Buffer.alloc(5);
+  top.write(type, 0, "latin1");
+  top.writeUInt32BE(text.length, 1);
+  return Buffer.concat([top, text]);
+}
+
+/** An image written by hand, with the records given. */
 function craft(app: string, records: unknown) {
-  const frame = (type: string, head: unknown) => {
-    const text = Buffer.from(DSON.stringify(head));
-    const top = Buffer.alloc(5);
-    top.write(type, 0, "latin1");
-    top.writeUInt32BE(text.length, 1);
-    return Buffer.concat([top, text]);
-  };
   const raw = Buffer.concat([
     Buffer.from("defuss-backplane image 1\n"),
     frame("M", { format: 1, app, exportedAt: new Date().toISOString(), key: null }),
@@ -188,6 +190,29 @@ function craft(app: string, records: unknown) {
   ]);
   return new Uint8Array(brotliCompressSync(raw));
 }
+
+test("an image that ends inside a file answers 400 every time and leaves no staging directory", async () => {
+  // VERIFIED regression: the file being written was left opening while the staging directory was removed, and its
+  // ENOENT or EINVAL crashed the daemon in 2 of 3 runs of this loop.
+  const { root, image, stop, dataRoot } = await daemon();
+  try {
+    const statuses = new Set<number>();
+    for (let i = 0; i < 60; i++) {
+      const raw = Buffer.concat([
+        Buffer.from("defuss-backplane image 1\n"),
+        frame("M", { format: 1, app: "shop", exportedAt: new Date().toISOString(), key: null }),
+        frame("F", { root: "data", path: "a/b/" + i + ".bin", size: 100_000 }),
+        Buffer.alloc(i * 50, 7),
+      ]);
+      statuses.add((await image.import(new Uint8Array(brotliCompressSync(raw)), true)).status);
+    }
+    expect([...statuses]).toEqual([400]);
+    expect((await readdir(join(dataRoot, "_backplane"))).filter((name) => name.startsWith("import-"))).toEqual([]);
+    expect((await root.catalog.apps()).names).toEqual([]);
+  } finally {
+    await stop();
+  }
+}, 60_000);
 
 test("an import that fails part way leaves the old app as it was, and an image reaches no other app", async () => {
   const { root, image, stop } = await daemon();

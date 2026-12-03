@@ -25,6 +25,8 @@ import { BackplaneError, statuses, type ErrorCode } from "./core/errors.js";
 import type { BackplaneApi } from "./api.js";
 import type { NameRequest, Service } from "./catalog/catalog.js";
 import type { Registration } from "./auth/auth.js";
+import type { RoomScope, WebrtcApi } from "./webrtc/rooms.js";
+import type { ServePlugin } from "defuss-serve";
 import type { NewBot } from "./auth/bots.js";
 import type { Access, NewAdmin } from "./auth/admins.js";
 import type {
@@ -33,6 +35,9 @@ import type {
   WriteOptions,
 } from "./core/revisions.js";
 export { BackplaneError };
+/** The rooms `webrtc.proxy` forwards to: one tenant's, or the tenant a function picks per request. */
+export type SignalingProxy = { tenant: string | ((request: Request) => string | Promise<string>); path?: string; serverPassword?: string };
+export type { Member as RoomMember, RoomOverview, RoomState, RoomSummary, Signal } from "./webrtc/rooms.js";
 export type { BackplaneApi } from "./api.js";
 export type { Member, NewApiKey, Registration } from "./auth/auth.js";
 export type { Bot, NewBot } from "./auth/bots.js";
@@ -178,6 +183,25 @@ export async function connectBackplane(options: {
       },
     };
   }
+  /** Every room method with the tenant's scope bound. A daemon with BACKPLANE_WEBRTC=0 serves no `webrtc` namespace,
+   * so each call then fails NOT_FOUND. */
+  function signaling(scope: RoomScope) {
+    type Api = WebrtcApi;
+    const on = <T>(work: (api: Api) => Promise<T>) =>
+      run(rpc.webrtc ? work(rpc.webrtc) : Promise.reject(new BackplaneError("NOT_FOUND", "WebRTC signaling is off: the daemon runs with BACKPLANE_WEBRTC=0")));
+    return {
+      rooms: () => on((api) => api.rooms(scope)),
+      create: (room: string, input: Parameters<Api["create"]>[2]) => on((api) => api.create(scope, room, input)),
+      join: (room: string, input: Parameters<Api["join"]>[2]) => on((api) => api.join(scope, room, input)),
+      /** The room with its signals; `peerId` names the caller, whose presence heartbeat this is. */
+      state: (room: string, input?: Parameters<Api["state"]>[2]) => on((api) => api.state(scope, room, input)),
+      /** The members and how many signals wait, without the signals and without a heartbeat. */
+      inspect: (room: string, input?: Parameters<Api["inspect"]>[2]) => on((api) => api.inspect(scope, room, input)),
+      offer: (room: string, input: Parameters<Api["offer"]>[2]) => on((api) => api.offer(scope, room, input)),
+      answer: (room: string, input: Parameters<Api["answer"]>[2]) => on((api) => api.answer(scope, room, input)),
+      leave: (room: string, input: Parameters<Api["leave"]>[2]) => on((api) => api.leave(scope, room, input)),
+    };
+  }
   return {
     /** The app's own log, for records that belong to no tenant. */
     logs: () => logs(),
@@ -190,6 +214,23 @@ export async function connectBackplane(options: {
        * this connection's key in `X-Backplane-Key`. It mounts at `/auth`, the prefix under which the daemon serves each
        * app's sign-in routes. */
       proxy: () => proxyPlugin("/auth", `${base}/apps/${encodeURIComponent(app)}/auth`, { headers: { "X-Backplane-Key": apiKey }, name: "backplane-auth" }),
+    },
+    /** WebRTC signaling rooms, unless the daemon runs with BACKPLANE_WEBRTC=0. */
+    webrtc: {
+      /** A defuss-serve plugin for the app's own listener that serves defuss-webrtc's room protocol v1 at
+       * `<path>/v1/...` (default path `/webrtc`), so a browser points defuss-webrtc's room calls at
+       * `<app origin>/webrtc`. It forwards to the rooms of `tenant`: a name, or a function that picks it per request,
+       * such as from the app's session. A `serverPassword` makes every request send it in `X-Server-Password`. */
+      proxy: (options: SignalingProxy): ServePlugin => {
+        const path = options.path ?? "/webrtc";
+        // Always set, empty for an open server, so a browser cannot send its own.
+        const headers = { "X-Backplane-Key": apiKey, "X-Backplane-Server-Password": encodeURIComponent(options.serverPassword ?? "") };
+        const forward = (tenant: string) =>
+          proxyPlugin(path, `${base}/apps/${encodeURIComponent(app)}/webrtc/${encodeURIComponent(tenant)}`, { headers, name: "backplane-webrtc" });
+        const { tenant } = options;
+        if (typeof tenant === "string") return forward(tenant);
+        return { ...forward("_"), fetch: async (request) => forward(await tenant(request)).fetch(request) };
+      },
     },
     /** The backplane's bot users, for the root key or an admin bot. */
     bots: {
@@ -242,6 +283,9 @@ export async function connectBackplane(options: {
         structure: () => run(rpc.structure.status({ app, tenant })),
         /** This tenant's log of the app. */
         logs: () => logs(tenant),
+        /** This tenant's signaling rooms over RPC, for a peer in a backend or a bot. A protected room takes its password
+         * as `password` in each call's input. */
+        webrtc: signaling({ app, tenant }),
         /** The app's users and API keys in this tenant. */
         auth: {
           /** Who sent a request, from its `Authorization` field; fails unless the credential is live in this tenant. */

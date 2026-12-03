@@ -17,6 +17,7 @@ const names = [
   "BACKPLANE_OTLP",
   "BACKPLANE_AUTH_MASTER_KEY",
   "BACKPLANE_ADMIN_ORIGINS",
+  "BACKPLANE_WEBRTC",
   "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
 ];
 
@@ -47,6 +48,8 @@ export async function start(env: Record<string, string> = {}) {
   delete process.env.BACKPLANE_CALLBACK_ORIGINS;
   // Auth stays off unless a test passes a master key.
   delete process.env.BACKPLANE_AUTH_MASTER_KEY;
+  // Signaling is on unless a test switches it off.
+  delete process.env.BACKPLANE_WEBRTC;
   Object.assign(process.env, {
     PORT: String(await freePort()),
     API_KEY: apiKey,

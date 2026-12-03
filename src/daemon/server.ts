@@ -26,7 +26,7 @@ import { openOwnLog } from "../logs/logs.js";
 import { schedulerApi } from "../scheduler/scheduler.js";
 import { createTelemetry } from "./telemetry.js";
 import { createTransfers, fault } from "../vfs/transfer.js";
-import { adminOrigins, authMasterKey, callbackOrigins, dataRoot, otlpEnabled, settings } from "../core/config.js";
+import { adminOrigins, authMasterKey, callbackOrigins, dataRoot, otlpEnabled, settings, webrtcEnabled } from "../core/config.js";
 import { callbackTokens, startCallbacks } from "../scheduler/callbacks.js";
 import { type Caller, allowApp, caller, demand, holds, mayUseApp, runAs } from "../core/access.js";
 import { ADMIN_AUTH, createAdmins } from "../auth/admins.js";
@@ -37,6 +37,9 @@ import { createExplorer } from "../db/explorer.js";
 import { createDbTransfer } from "../db/routes.js";
 import { createApps } from "../apps/apps.js";
 import { createImageRoute } from "../apps/routes.js";
+import { createRooms } from "../webrtc/rooms.js";
+import { createRoutes as createSignaling } from "../webrtc/routes.js";
+import { appComponent, component } from "../core/scope.js";
 
 const limit = 1024 * 1024;
 /** The claim every call of a namespace needs, checked before the call runs; `admin` stands for every claim, and the
@@ -92,6 +95,7 @@ export async function listen() {
   const origins = callbackOrigins();
   const masterKey = authMasterKey();
   const adminSites = adminOrigins(config.port);
+  const signalingOn = webrtcEnabled();
   // A data root the daemon cannot write fails here, before anything listens.
   const ownLog = await openOwnLog(dataRoot());
   const log = createDaemonLog(ownLog);
@@ -156,6 +160,9 @@ export async function listen() {
     exclusive: services.exclusive,
     ledger: { rename: (app, from, to) => tenants.renameLedger(app, from, to), clear: (app) => tenants.clearLedger(app) },
   });
+  // Off, the service has no namespace, no tools and no route: nothing answers for it.
+  const rooms = signalingOn ? createRooms() : undefined;
+  const signaling = rooms && createSignaling(rooms, (error) => log.error(`signaling failed error="${reason(error)}"`));
   const appImage = createImageRoute(apps, (code, thrown) => {
     if (statuses[code] >= 500) log.error(`transfer failed route=image code=${code} error="${reason(thrown)}"`);
   });
@@ -229,6 +236,7 @@ export async function listen() {
     admins: observeMethods(admins.api, meter("admins")),
     account: observeMethods(admins.account, meter("account")),
     callbacks: observeMethods(tokens.api, meter("callbacks")),
+    ...(rooms && { webrtc: observeMethods(rooms.api, meter("webrtc")) }),
   });
   // The claim check of every RPC call; MCP tools reach the same functions through rpc.fetch, so this covers both. Each
   // call by a person gets a line in the daemon's log, without its arguments.
@@ -251,7 +259,7 @@ export async function listen() {
       return allowed;
     },
   });
-  const mcp = createMcpHttp(makeTools(rpc), {
+  const mcp = createMcpHttp(makeTools(rpc, { webrtc: signalingOn }), {
     mode: "json",
     maxBodyBytes: limit,
     allowedOrigins: [],
@@ -298,19 +306,26 @@ export async function listen() {
         : fault(401, "Bot key required", { "WWW-Authenticate": 'Bearer realm="defuss-backplane"' });
     });
   }
-  /** The auth routes of every app at /apps/<app>/, for the app's proxy. The proxy sends its key in X-Backplane-Key
-   * because Authorization carries the end user's credential. The key must be the root key, an admin bot's or the bot
-   * key of the app in the path, so one app's key cannot drive another app's logins or choose its rate keys. */
+  /** The routes of every app at /apps/<app>/ for the app's own server: sign-in at /apps/<app>/auth and signaling
+   * rooms at /apps/<app>/webrtc/<tenant>. The proxy sends its key in X-Backplane-Key because Authorization carries the
+   * end user's credential. The key must be the root key, an admin bot's or the bot key of the app in the path, so one
+   * app's key cannot drive another app's logins or rooms, or choose its rate keys. */
   const hosted: ServePlugin = {
-    name: "auth",
+    name: "hosted",
     routes: [{ path: "/apps", prefix: true }],
     async fetch(request) {
       if (!accepted.has(request.headers.get("host") ?? "")) return fault(403, "Forbidden origin or host");
-      if (!auth!.enabled()) return fault(404, "Auth is off: set BACKPLANE_AUTH_MASTER_KEY");
+      const path = new URL(request.url).pathname;
+      const [, , rawApp = "", service, rawTenant = ""] = path.split("/");
+      const rtc = service === "webrtc";
+      if (rtc && !signaling) return fault(404, "WebRTC signaling is off: BACKPLANE_WEBRTC=0");
+      if (!rtc && !auth!.enabled()) return fault(404, "Auth is off: set BACKPLANE_AUTH_MASTER_KEY");
       const key = request.headers.get(PROXY_KEY_HEADER) ?? "";
-      let app: string, who: Caller | null;
+      let app: string, tenant: string, who: Caller | null;
       try {
-        app = decodeURIComponent(new URL(request.url).pathname.split("/")[2] ?? "");
+        app = decodeURIComponent(rawApp);
+        // Only signaling has a tenant segment; an auth path's rest is defuss-auth's to read.
+        tenant = rtc ? decodeURIComponent(rawTenant) : "";
       } catch {
         return fault(400, "Malformed percent-encoding in the path");
       }
@@ -322,7 +337,14 @@ export async function listen() {
         return fault(503, "Bot keys cannot be checked now");
       }
       if (!who || !mayUseApp(app, who)) return fault(403, "A proxy key for this app is required");
-      return auth!.fetch(request);
+      if (!rtc) return auth!.fetch(request);
+      try {
+        appComponent(app);
+        component(tenant);
+      } catch (error) {
+        return fault(400, (error as Error).message);
+      }
+      return signaling!(request, { app, tenant }, path.slice(`/apps/${rawApp}/webrtc/${rawTenant}`.length));
     },
   };
   /** The admin UI's sign-in and RPC. A page may send writes only from an origin in BACKPLANE_ADMIN_ORIGINS; a browser
@@ -440,6 +462,7 @@ export async function listen() {
       scheduler?.close(),
       auth.close(),
       bots.close(),
+      rooms?.close(),
       telemetry.obs.shutdown(),
     ]).finally(() => log.close());
   try {
@@ -481,6 +504,7 @@ export async function listen() {
       // closes last, so a fault while closing still gets its line. Callbacks in flight get 2.5 s while requests drain.
       log.info("stopping");
       clearInterval(maintenance);
+      rooms?.close();
       telemetry.obs.drain();
       await Promise.all([server.stop(), callbacks.close()]);
       try {

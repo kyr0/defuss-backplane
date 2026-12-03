@@ -13,6 +13,7 @@ import type { CatalogApi } from "./catalog/catalog.js";
 import type { ExplorerApi } from "./db/explorer.js";
 import type { Apps, AppsApi } from "./apps/apps.js";
 import type { StructureApi } from "./structure/structure.js";
+import type { WebrtcApi } from "./webrtc/rooms.js";
 
 export type BackplaneApi = ReturnType<typeof createServices>["api"] & {
   scheduler: ScopedQueue;
@@ -28,4 +29,6 @@ export type BackplaneApi = ReturnType<typeof createServices>["api"] & {
   tenants: { create: StructureApi["create"]; rename: Apps["renameTenant"] };
   /** Tenant structure mirroring from the app's `default` tenant (structure/structure.ts). */
   structure: { status: StructureApi["status"]; reconcile: StructureApi["reconcile"] };
+  /** WebRTC signaling rooms of a tenant `{ app, tenant }`; absent while BACKPLANE_WEBRTC=0 (webrtc/rooms.ts). */
+  webrtc: WebrtcApi;
 };
