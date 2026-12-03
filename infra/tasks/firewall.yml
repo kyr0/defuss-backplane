@@ -1,0 +1,9 @@
+- name: Reconcile the three independently scoped ingress rules
+  hetzner.hcloud.firewall:
+    name: "{{ name }}-ingress"
+    labels: "{{ labels }}"
+    rules: >-
+      {{ [{'direction': 'in', 'protocol': 'tcp', 'port': '22', 'source_ips': ssh_cidrs},
+          {'direction': 'in', 'protocol': 'tcp', 'port': '43127', 'source_ips': app_cidrs}]
+          + ([{'direction': 'in', 'protocol': 'tcp', 'port': '443', 'source_ips': https_sources}]
+             if https_sources else []) }}

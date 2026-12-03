@@ -85,6 +85,16 @@ RULES += [
     {"id": "linear-clone.backplane-lock", "kind": "command",
      "command": "python3 .vae/checks/linear_clone_lock.py",
      "claim": "the example's bun.lock records the root package.json dependencies for its packed backplane"},
+    # The deployed signaling server must keep answering like defuss-webrtc's reference server (human requirement
+    # 2026-12-03); that server's own conformance suite is the check, against the bundle the deployment ships.
+    {"id": "webrtc-signaling.conformance", "kind": "command", "timeout_s": 600,
+     "command": "cd examples/webrtc-signaling && bun install --frozen-lockfile && bun run lint && bun run build && bun test ./tests",
+     "claim": "examples/webrtc-signaling's dist/server.js passes defuss-webrtc's conformance suite, open and with a server password"},
+    # infra/bundle.py builds the release from a copy of this checkout: a build step that needs a file the copy lacks
+    # fails only here (VERIFIED 2026-12-03: scripts/build-admin.ts and admin/ were missing after the port).
+    {"id": "infra.deploy-check", "kind": "command", "timeout_s": 900,
+     "command": "make deploy-check",
+     "claim": "infra/ passes its domain tests and playbook syntax checks, and the Linux release and the linear-clone bundle build from this checkout"},
     # The frontend renders JSX through defuss-morph and changes the shell through defuss-query (human requirement).
     {"id": "linear-clone.morph-rendering", "kind": "not_regex", "glob": "examples/linear-clone/src/web/*.ts*",
      "pattern": r"\.(?:innerHTML|outerHTML)\b|insertAdjacent(?:HTML|Element|Text)|\.replaceChildren\(|"

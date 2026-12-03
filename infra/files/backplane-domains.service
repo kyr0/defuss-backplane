@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew public TLS certificates and app bot credentials
+Wants=network-online.target
+After=network-online.target backplane.service
+ConditionPathExists=/var/lib/backplane-acme/active.json
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/sbin/backplane-domains maintain

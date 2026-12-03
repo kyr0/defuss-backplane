@@ -28,10 +28,9 @@ import type { Definition, Scheduler, Schedule } from "defuss-scheduler";
 import { BackplaneError } from "../core/errors.js";
 import { appComponent, component } from "../core/scope.js";
 import type { Catalog } from "../catalog/catalog.js";
-import type { AuthService } from "../auth/auth.js";
+import type { AuthService, Registration } from "../auth/auth.js";
 import { definitionOf } from "../scheduler/scheduler.js";
 
-type Registration = { origin: string };
 const MAGIC = "defuss-backplane image 1\n";
 type ScheduleRecord = { scope: { app: string; tenant: string; bucket: string }; definition: Definition; paused: boolean };
 type Manifest = { format: 1; app: string; exportedAt: string; key: string | null };

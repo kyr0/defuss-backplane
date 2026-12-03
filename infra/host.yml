@@ -1,0 +1,287 @@
+- name: Configure the dedicated VM and release the backplane
+  hosts: backplane
+  become: true
+  gather_facts: false
+  vars:
+    secret: "{{ lookup('file', secrets_file) | from_json }}"
+    storage_url: "s3c4://{{ s3_region }}.your-objectstorage.com:443/{{ s3_bucket }}/live/"
+    system: /etc/systemd/system
+  tasks:
+    - ansible.builtin.wait_for_connection:
+        timeout: 240
+    - ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+    - ansible.builtin.setup:
+    - name: Require the supported distro, architecture and signed distro packages
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version == '26.04'
+          - ansible_facts.architecture == 'x86_64'
+    - name: Install host services without starting unconfigured nginx
+      ansible.builtin.apt:
+        name: [nginx, s3ql, fuse3, python3-systemd, restic, unattended-upgrades, curl, ca-certificates, ubuntu-pro-client]
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 300
+        policy_rc_d: 101
+    - name: Enable automatic distro updates
+      ansible.builtin.copy:
+        src: files/updates.conf
+        dest: /etc/apt/apt.conf.d/55backplane-updates
+        mode: '0644'
+    - ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [apt-daily.timer, apt-daily-upgrade.timer, fstrim.timer]
+    - name: Activate Canonical Livepatch when an entitlement is supplied
+      when: lookup('env', 'UBUNTU_PRO_TOKEN') | length > 0
+      block:
+        - ansible.builtin.command: pro status --format json
+          register: pro_status
+          changed_when: false
+        - name: Attach using a short-lived root-only config
+          when: not (pro_status.stdout | from_json).attached
+          block:
+            - ansible.builtin.copy:
+                dest: /run/backplane-pro.yaml
+                mode: '0600'
+                content: "{{ {'token': lookup('env', 'UBUNTU_PRO_TOKEN'), 'enable_services': ['livepatch']} | to_json }}"
+              no_log: true
+            - ansible.builtin.command: pro attach --attach-config /run/backplane-pro.yaml
+              no_log: true
+          always:
+            - ansible.builtin.file:
+                path: /run/backplane-pro.yaml
+                state: absent
+        - ansible.builtin.command: pro enable livepatch
+          when: >-
+            (pro_status.stdout | from_json).attached and
+            (pro_status.stdout | from_json).services
+            | selectattr('name', 'equalto', 'livepatch') | map(attribute='status') | first != 'enabled'
+        - ansible.builtin.command: /snap/bin/canonical-livepatch status --verbose
+          changed_when: false
+    - name: Check whether this distro kernel provides BBR and fair queueing
+      ansible.builtin.shell: modprobe tcp_bbr && modprobe sch_fq && grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control
+      register: bbr
+      failed_when: false
+      changed_when: false
+    - name: Use BBR on new TCP connections when supported
+      when: bbr.rc == 0
+      block:
+        - ansible.builtin.copy:
+            dest: /etc/sysctl.d/85-backplane.conf
+            mode: '0644'
+            content: |
+              net.core.default_qdisc = fq
+              net.ipv4.tcp_congestion_control = bbr
+              net.ipv4.tcp_mtu_probing = 1
+        - ansible.builtin.command: sysctl -p /etc/sysctl.d/85-backplane.conf
+          changed_when: false
+    - name: Install SSH policy and validate the effective daemon configuration
+      ansible.builtin.copy:
+        src: files/sshd.conf
+        dest: /etc/ssh/sshd_config.d/00-backplane.conf
+        mode: '0644'
+      register: ssh_policy
+    - ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+    - ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: ssh_policy.changed
+    - ansible.builtin.group:
+        name: backplane
+        gid: 4312
+        system: true
+    - ansible.builtin.user:
+        name: backplane
+        uid: 4312
+        group: backplane
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - ansible.builtin.user:
+        name: backplane-probe
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - name: Root-owned directories separate application code, secrets and encrypted storage
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/backplane, mode: '0700'}
+        - {path: /opt/defuss-backplane/releases, mode: '0755'}
+        - {path: /var/cache/backplane, mode: '0700'}
+        - {path: /var/cache/backplane-s3ql, mode: '0700'}
+    - ansible.builtin.copy:
+        dest: /opt/defuss-backplane/volume
+        mode: '0644'
+        content: "{{ storage_url }}"
+    - name: Create the underlying mountpoint only while unmounted
+      ansible.builtin.command: mountpoint -q /srv/backplane
+      changed_when: false
+      register: mounted
+      failed_when: mounted.rc not in [0, 1, 32]
+    - ansible.builtin.file:
+        path: /srv/backplane
+        state: directory
+        mode: '0000'
+        owner: root
+      when: mounted.rc != 0
+    - name: Install root-only service credentials
+      ansible.builtin.copy:
+        dest: "/etc/backplane/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      no_log: true
+      diff: false
+      loop:
+        - name: app.env
+          content: |
+            API_KEY={{ secret.api }}
+            BACKPLANE_AUTH_MASTER_KEY={{ secret.master }}
+        - name: s3ql
+          content: |
+            [backplane]
+            storage-url: {{ storage_url }}
+            backend-login: {{ lookup('env', 'AWS_ACCESS_KEY_ID') }}
+            backend-password: {{ lookup('env', 'AWS_SECRET_ACCESS_KEY') }}
+            backend-options: sig-region={{ s3_region }},disable-expect100
+            fs-passphrase: {{ secret.fs }}
+        - {name: fs.pass, content: "{{ secret.fs }}\n"}
+        - {name: backup.pass, content: "{{ secret.backup }}\n"}
+        - name: backup.env
+          content: |
+            AWS_ACCESS_KEY_ID={{ lookup('env', 'AWS_ACCESS_KEY_ID') }}
+            AWS_SECRET_ACCESS_KEY={{ lookup('env', 'AWS_SECRET_ACCESS_KEY') }}
+            AWS_DEFAULT_REGION={{ s3_region }}
+            RESTIC_REPOSITORY=s3:https://{{ s3_region }}.your-objectstorage.com/{{ s3_bucket }}/backup
+            RESTIC_PASSWORD_FILE=/etc/backplane/backup.pass
+    - name: Format only the confirmed empty prefix on first enrollment
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        exec 9>/run/lock/backplane-format.lock
+        flock -x 9
+        test ! -f /etc/backplane/s3ql-recovery.txt || exit 0
+        output=$(mktemp /etc/backplane/recovery.XXXXXX)
+        trap 'rm -f "$output"' EXIT
+        mkfs.s3ql --authfile /etc/backplane/s3ql --cachedir /var/cache/backplane-s3ql \
+          {{ storage_url | quote }} < /etc/backplane/fs.pass > "$output"
+        mv "$output" /etc/backplane/s3ql-recovery.txt
+      no_log: true
+      when: create_fs
+    - ansible.builtin.stat:
+        path: /etc/backplane/s3ql-recovery.txt
+      register: recovery
+    - name: Save S3QL's offline data recovery key alongside the operator keys
+      ansible.builtin.fetch:
+        src: /etc/backplane/s3ql-recovery.txt
+        dest: "{{ state_dir }}/s3ql-recovery.txt"
+        flat: true
+      no_log: true
+      when: recovery.stat.exists
+    - name: Initialize the independent encrypted logical backup
+      ansible.builtin.command: restic init
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ lookup('env', 'AWS_ACCESS_KEY_ID') }}"
+        AWS_SECRET_ACCESS_KEY: "{{ lookup('env', 'AWS_SECRET_ACCESS_KEY') }}"
+        AWS_DEFAULT_REGION: "{{ s3_region }}"
+        RESTIC_REPOSITORY: "s3:https://{{ s3_region }}.your-objectstorage.com/{{ s3_bucket }}/backup"
+        RESTIC_PASSWORD_FILE: /etc/backplane/backup.pass
+      when: create_backup
+      no_log: true
+    - ansible.builtin.copy:
+        src: files/manage.py
+        dest: /usr/local/sbin/backplane-manage
+        mode: '0755'
+    - ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "{{ system }}/{{ item }}"
+        mode: '0644'
+      loop: [backplane.service, backplane-backup.service, backplane-backup.timer]
+    - ansible.builtin.template:
+        src: templates/backplane-storage.service.j2
+        dest: "{{ system }}/backplane-storage.service"
+        mode: '0644'
+    - ansible.builtin.systemd_service:
+        name: backplane-storage.service
+        daemon_reload: true
+        enabled: true
+        state: started
+    - name: Verify the exact filesystem before writing below the mountpoint
+      ansible.builtin.command: findmnt --mountpoint /srv/backplane --types fuse.s3ql --source {{ storage_url }}
+      changed_when: false
+    - ansible.builtin.file:
+        path: "/srv/backplane/{{ item.name }}"
+        state: directory
+        owner: "{{ item.user }}"
+        group: "{{ 'backplane' if item.user == 'backplane' else 'root' }}"
+        mode: '0700'
+      loop:
+        - {name: data, user: backplane}
+        - {name: .backup, user: root}
+        - {name: .probe, user: backplane-probe}
+    - name: Flush and remount on S3 credential rotation, retaining the old credentials until success
+      ansible.builtin.command:
+        argv: [systemd-run, --quiet, --collect, --wait, /usr/local/sbin/backplane-manage, remount]
+    - name: Reconcile the TLS gateway on the VM's public address
+      ansible.builtin.copy:
+        src: "{{ state_dir }}/{{ item }}"
+        dest: "/etc/backplane/{{ item }}"
+        mode: '0600'
+      no_log: true
+      loop: [ca.crt, server.crt, server.key]
+    - ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+    - ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/conf.d/backplane.conf
+        mode: '0644'
+    - ansible.builtin.command: nginx -t
+      changed_when: false
+    - ansible.builtin.systemd_service:
+        name: nginx
+        enabled: true
+        state: reloaded
+    - ansible.builtin.stat:
+        path: "/opt/defuss-backplane/releases/{{ release_sha }}/dist/cli.js"
+      register: installed_release
+    - name: Transfer the immutable release
+      ansible.builtin.copy:
+        src: "{{ bundle }}"
+        dest: "/var/cache/backplane/{{ release_sha }}.tgz"
+        mode: '0600'
+      when: not installed_release.stat.exists
+    - name: Test the inactive release and hand off the one production filesystem
+      ansible.builtin.command:
+        argv: [systemd-run, --quiet, --collect, --wait, /usr/local/sbin/backplane-manage, deploy, "{{ release_sha }}"]
+    - ansible.builtin.systemd_service:
+        name: backplane.service
+        enabled: true
+    - ansible.builtin.systemd_service:
+        name: backplane-backup.timer
+        state: started
+        enabled: true
+    - ansible.builtin.stat:
+        path: /opt/defuss-backplane/backup-ok
+      register: initial_backup
+    - name: Establish the first tested backup before returning
+      ansible.builtin.systemd_service:
+        name: backplane-backup.service
+        state: started
+      when: not initial_backup.stat.exists
+    - name: Surface any outstanding reboot to the operator
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_notice
+    - ansible.builtin.debug:
+        msg: "Schedule a reboot. The distro reports /var/run/reboot-required."
+      when: reboot_notice.stat.exists

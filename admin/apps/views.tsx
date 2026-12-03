@@ -23,15 +23,18 @@ const t = strings(
     tenant: "Tenant",
     "no-tenants": "No tenant of this app holds data yet.",
     signin: "Sign-in",
-    "signin-lead": "The origin whose pages may sign people in to {app}, through the app's own /auth proxy.",
+    "signin-lead": "The origins whose pages may sign people in to {app}, through the app's own /auth proxy.",
     state: "State",
     off: "Off: the daemon has no BACKPLANE_AUTH_MASTER_KEY.",
     unregistered: "Not registered yet.",
     registered: "Registered",
     origin: "Origin",
+    origins: "Origins",
+    aliases: "Aliases",
+    hops: "Trusted proxy hops",
     issuer: "Issuer",
     audience: "Audience",
-    "origin-hint": "The app's public origin, such as https://tracker.example. Registering again with a new origin changes it.",
+    "origin-hint": "The app's exact public origins, such as https://tracker.example, separated by commas; the first is the primary. Registering again replaces the list and keeps the accounts.",
     register: "Register",
     saved: "Sign-in registered",
     "tenant-title": "Tenant {tenant}",
@@ -75,15 +78,18 @@ const t = strings(
     tenant: "Mandant",
     "no-tenants": "Noch kein Mandant dieser App hält Daten.",
     signin: "Anmeldung",
-    "signin-lead": "Der Origin, dessen Seiten Personen bei {app} anmelden dürfen, über den eigenen /auth-Proxy der App.",
+    "signin-lead": "Die Origins, deren Seiten Personen bei {app} anmelden dürfen, über den eigenen /auth-Proxy der App.",
     state: "Zustand",
     off: "Aus: Der Daemon hat keinen BACKPLANE_AUTH_MASTER_KEY.",
     unregistered: "Noch nicht registriert.",
     registered: "Registriert",
     origin: "Origin",
+    origins: "Origins",
+    aliases: "Aliasse",
+    hops: "Vertrauenswürdige Proxy-Hops",
     issuer: "Issuer",
     audience: "Audience",
-    "origin-hint": "Der öffentliche Origin der App, etwa https://tracker.example. Eine erneute Registrierung mit neuem Origin ändert ihn.",
+    "origin-hint": "Die exakten öffentlichen Origins der App, etwa https://tracker.example, durch Kommas getrennt; der erste ist der primäre. Eine erneute Registrierung ersetzt die Liste und behält die Konten.",
     register: "Registrieren",
     saved: "Anmeldung registriert",
     "tenant-title": "Mandant {tenant}",
@@ -230,9 +236,9 @@ const signin: View = {
         <form class="console-fields" data-form="signin">
           <div class="console-field">
             <label class="label" for="signin-origin">
-              {t("origin")}
+              {t("origins")}
             </label>
-            <input class="input" id="signin-origin" name="origin" type="url" required placeholder="https://tracker.example" />
+            <input class="input" id="signin-origin" name="origins" type="text" required placeholder="https://tracker.example, https://issues.example" />
             <p class="console-muted console-hint">{t("origin-hint")}</p>
           </div>
           <div>
@@ -245,9 +251,12 @@ const signin: View = {
   async mount(el, route: Route, signal) {
     const state = el.querySelector<HTMLElement>("[data-signin-state]")!;
     const form = el.querySelector<HTMLFormElement>('[data-form="signin"]')!;
+    // The registration shown last: a save keeps its trusted proxy hops, which only the app's own configure sets.
+    let hops: 0 | 1 = 0;
     const show = async () => {
       const s = await api().auth.status({ app: route.app });
-      if (s.origin) form.querySelector<HTMLInputElement>("input")!.value = s.origin;
+      hops = s.forwardedHops ?? 0;
+      if (s.origin) form.querySelector<HTMLInputElement>("input")!.value = (s.origins ?? [s.origin]).join(", ");
       morph(
         state,
         !s.enabled ? (
@@ -255,7 +264,16 @@ const signin: View = {
         ) : !s.configured ? (
           <p class="console-muted">{t("unregistered")}</p>
         ) : (
-          <Facts facts={[[t("state"), t("registered")], [t("origin"), s.origin ?? ""], [t("issuer"), s.issuer ?? ""], [t("audience"), s.audience ?? ""]]} />
+          <Facts
+            facts={[
+              [t("state"), t("registered")],
+              [t("origin"), s.origin ?? ""],
+              ...(s.origins ? [[t("aliases"), s.origins.slice(1).join(", ")] as [string, string]] : []),
+              ...(s.forwardedHops ? [[t("hops"), String(s.forwardedHops)] as [string, string]] : []),
+              [t("issuer"), s.issuer ?? ""],
+              [t("audience"), s.audience ?? ""],
+            ]}
+          />
         ),
       );
     };
@@ -264,7 +282,8 @@ const signin: View = {
       (event) => {
         event.preventDefault();
         void attempt(t("register"), async () => {
-          await api().auth.configure({ app: route.app }, { origin: field(form, "origin") });
+          const origins = field(form, "origins").split(",").map((value) => value.trim()).filter(Boolean);
+          await api().auth.configure({ app: route.app }, { origins, forwardedHops: hops });
           toast(t("saved"));
           await show();
         });

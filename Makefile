@@ -119,3 +119,35 @@ gate: ## run the pinned VAE verify, review and documentation gate
 	@python3 tmp/vae-runner/plugin/scripts/vae.py gate --repo . --session backplane
 
 .PHONY: build pack gate
+
+# The Hetzner deployment (infra/README.md). mise's pinned Bun goes first on PATH, because infra/bundle.py ships exactly
+# the version mise.toml pins and refuses any other. Why not `mise exec`: with mise's shims directory anywhere on PATH,
+# as the gate appends it, mise 2026.10 leaves the PATH order alone and Homebrew's Bun wins (VERIFIED 2026-12-03).
+PINNED_BUN = $(shell mise which bun 2>/dev/null)
+DEPLOY = $(if $(PINNED_BUN),PATH="$(dir $(PINNED_BUN)):$$PATH" )infra/deploy
+.PHONY: deploy deploy-rollback deploy-rotate-key deploy-tunnel deploy-backup
+deploy: ## provision one Hetzner host and release the current checkout
+	@$(DEPLOY) deploy
+
+deploy-rollback: ## switch to the previous code slot, keeping production data
+	@$(DEPLOY) rollback
+
+deploy-rotate-key: ## replace the operator SSH key after proving the new key works
+	@$(DEPLOY) rotate-key
+
+deploy-tunnel: ## forward localhost:43127 to the daemon for the typed client
+	@$(DEPLOY) tunnel
+
+deploy-backup: ## take a quiescent snapshot and back it up to encrypted S3 storage
+	@$(DEPLOY) backup
+
+.PHONY: deploy-check deploy-ssh
+deploy-check: ## build the Linux release and validate the playbooks without cloud credentials
+	@$(DEPLOY) check
+
+deploy-ssh: ## open a pinned SSH operator shell
+	@$(DEPLOY) ssh
+
+.PHONY: deploy-acme-check
+deploy-acme-check: ## test renewal of each active public hostname against ACME staging
+	@$(DEPLOY) acme-check

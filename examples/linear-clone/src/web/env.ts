@@ -6,7 +6,7 @@ type Persisted<T> = { value: T; set(value: T): void };
 type Df = ((selector: string | Element) => { get(index: number): HTMLElement; each(fn: (i: number, el: Element) => void): void }) & {
   shadcn: {
     toast: { show(options: { title: string; description?: string }): void };
-    languageSwitcher: { bind(element: Element, locale: unknown): void };
+    languageSwitcher: { configure(options: { flags: string }): void; bind(element: Element, locale: unknown): void };
     dataGrid?: {
       setSource(grid: Element, records: object[], options: { cells: Record<string, (el: HTMLElement, record: never) => void> }): void;
       rows(grid: Element): { id: string }[];

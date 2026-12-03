@@ -28,6 +28,8 @@ await bundle({
   minify: true,
   sourcemap: "linked",
 });
+// The deployment ships dist/ only and runs dist/admin.js for its member and API key commands (infra/files/appctl.py).
+await bundle({ entrypoints: [join(root, "src/server/admin.ts")], outdir: dist, target: "bun", naming: "admin.js", minify: true });
 await bundle({
   entrypoints: [join(root, "src/web/main.tsx")],
   outdir: join(dist, "public"),
@@ -40,5 +42,14 @@ await bundle({
 for (const file of ["index.html", "tracker.css"]) await cp(join(root, "src/web", file), join(dist, "public", file));
 for (const file of ["apps/issue-tracker/issue-tracker.min.css", "apps/issue-tracker/issue-tracker.min.js", "components/file-input/file-input.min.css"])
   await cp(join(shadcn, file), join(dist, "public/vendor", file.split("/").pop()!));
+// The language switcher loads its flags from jsDelivr unless told otherwise; the two used here are served from the app's
+// own origin, so the page needs no third-party host. VERIFIED: the deployed pages request no other host.
+const flags = join(root, "node_modules/flag-icons");
+for (const shape of ["1x1", "4x3"]) {
+  const local = join(dist, "public/vendor/flags", shape);
+  await mkdir(local, { recursive: true });
+  for (const region of ["gb", "de"]) await cp(join(flags, "flags", shape, region + ".svg"), join(local, region + ".svg"));
+}
+await cp(join(flags, "LICENSE"), join(dist, "public/vendor/flags/LICENSE"));
 const sizes = await Promise.all(["server.js", "public/main.js"].map(async (f) => f + "=" + (await Bun.file(join(dist, f)).size)));
 console.log(new Date().toISOString() + " INFO built " + sizes.join(" "));

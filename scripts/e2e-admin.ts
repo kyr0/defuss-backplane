@@ -290,9 +290,10 @@ async function journey(browser: Browser) {
 
   // The app's sign-in registration and its log.
   await nav(page, `#/apps/${app}/signin`);
-  await page.fill("#signin-origin", "http://127.0.0.1:2");
+  await page.fill("#signin-origin", "http://127.0.0.1:2, https://alias.example");
   await page.click('[data-form="signin"] button[type=submit]');
-  await page.locator("[data-signin-state]", { hasText: "http://127.0.0.1:2" }).waitFor();
+  await page.locator("[data-signin-state]", { hasText: "https://alias.example" }).waitFor();
+  assert.deepEqual(await root.auth.status().then((s) => [s.origin, s.origins]), ["http://127.0.0.1:2", ["http://127.0.0.1:2", "https://alias.example"]]);
   await nav(page, `#/apps/${app}/logs`);
   await row(page, "#log", "ui check " + phase).waitFor();
   steps.push("app sign-in", "app log");

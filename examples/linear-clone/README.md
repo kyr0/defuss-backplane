@@ -29,6 +29,8 @@ VERIFIED: the service exits with code 1 and one log line when its configuration 
 
 `make setup` runs the repository root's `make env` first, so the daemon's `.env` exists and holds a master key. Then it creates a missing `.env` here from `.env.example` with the daemon's root `API_KEY`. Last, while that `.env` holds no bot key, it replaces the root key with a key of this app's bot user, which reaches only this app. That step needs the daemon running with auth on; otherwise it prints a line with the fix and setup goes on, and the app keeps the root key until you run `make bot`. Otherwise setup leaves an existing `.env` alone. VERIFIED by tests/cli.test.ts. A root key with a character besides letters, digits and `._~+/=-` stops setup with a message, because Bun's `.env` parser changes some of them, such as `$`, `#`, quotes and spaces. You then write `BACKPLANE_API_KEY` yourself. Without `.env`, `make start` reports `"state":"unconfigured"` with `"fix":"make setup"`.
 
+To serve the app over HTTPS under one or more domains, copy `infra/apps.example.yml` to `.deployment/apps.yml` at the repository root and set its hostnames; `make deploy` then configures the app, DNS, certificates and nginx from it. [Hetzner deployment](../../infra/DOMAINS.md)
+
 ## Configuration
 
 Bun reads `.env` for the app and for `make metrics`. The app checks every value at startup and reports all problems at once.
@@ -39,7 +41,9 @@ Bun reads `.env` for the app and for `make metrics`. The app checks every value 
 | `BACKPLANE_PORT` | 43127 | The [defuss-backplane](https://github.com/kyr0/defuss-backplane) daemon on 127.0.0.1. |
 | `BACKPLANE_API_KEY` | required | The app's bot key from `make bot`, or the daemon's root `API_KEY`. In `.env`, write a key with `$` or `#` in double quotes and each `$` as `\$`. |
 | `WORKSPACE` | `default` | The backplane tenant that holds the workspace and that its people sign in to: 1 to 48 letters, digits, `-` and `_`. |
-| `PUBLIC_ORIGIN` | `http://127.0.0.1:<PORT>` | The origin the browser loads the app from. Sign-in accepts writes from it only. |
+| `PUBLIC_ORIGIN` | The first of `PUBLIC_ORIGINS`, otherwise `http://127.0.0.1:<PORT>` | The primary origin the browser loads the app from. |
+| `PUBLIC_ORIGINS` | `PUBLIC_ORIGIN` | The exact origins the app is served under, comma-separated, the primary included. The app serves each hostname and sign-in accepts writes from these origins only. Each origin keeps its own sign-in. |
+| `TRUST_LOOPBACK_PROXY` | `0` | `1` only behind a proxy on 127.0.0.1 that overwrites the forwarding fields, such as the deployment's nginx: sign-in limits then count the browser's address. |
 | `AGENT_API_KEY` | empty | An agent's key for `make mcp-config`. The app does not read it. |
 | `TIME_ZONE` | `UTC` | The IANA time zone whose calendar decides today, due dates and cycle days. |
 | `DIGEST_CRON` | `0 9 * * *` | When the backplane calls the due digest, as cron in `TIME_ZONE`. |

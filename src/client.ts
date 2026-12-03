@@ -206,7 +206,8 @@ export async function connectBackplane(options: {
     /** The app's own log, for records that belong to no tenant. */
     logs: () => logs(),
     auth: {
-      /** Registers the app's user authentication with its public origin. */
+      /** Registers the app's user authentication with its exact public origins: `{ origin }`, or `{ origins }` for an
+       * app served under several names. Calling it again replaces the set and keeps the app's accounts. */
       configure: (registration: Registration) => run(rpc.auth.configure({ app }, registration)),
       /** Whether auth is on and how the app registered, for debugging; it answers while auth is off. */
       status: () => run(rpc.auth.status({ app })),

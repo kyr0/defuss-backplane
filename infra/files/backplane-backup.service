@@ -1,0 +1,12 @@
+[Unit]
+Description=Quiescent encrypted backplane backup
+Requires=backplane-storage.service
+After=backplane-storage.service
+ConditionPathExists=/opt/defuss-backplane/slots.json
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/backplane/backup.env
+ExecStart=/usr/local/sbin/backplane-manage backup
+UMask=0077
+Nice=10

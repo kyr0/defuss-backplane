@@ -12,8 +12,14 @@ export type Config = {
   /** `WORKSPACE`: the backplane tenant that holds the workspace, and the auth tenant its people sign in to. */
   workspace: string;
   /** `PUBLIC_ORIGIN`: the origin the browser loads the app from, such as `https://tracker.example`; the default is the
-   * listener's `http://127.0.0.1:<PORT>`. Sign-in accepts writes from this origin only. */
+   * listener's `http://127.0.0.1:<PORT>`. The first PUBLIC_ORIGINS entry supplies the default when configured. */
   publicOrigin: string;
+  /** `PUBLIC_ORIGINS`: every exact origin the app is served under, the primary included. Sign-in accepts writes from
+   * these only, and the listener answers for their hostnames. */
+  publicOrigins: string[];
+  /** `TRUST_LOOPBACK_PROXY`: `1` behind the deployment's nginx on 127.0.0.1, which overwrites the forwarding fields,
+   * so sign-in limits count the browser's address (registered as `forwardedHops: 1`, tests/hosts.test.ts). */
+  trustLoopbackProxy: boolean;
   /** `TIME_ZONE`: the IANA zone whose calendar decides today, due dates and cycle days. */
   timeZone: string;
   /** `DIGEST_CRON` and `ROLLOVER_CRON`: when the backplane runs the due digest and the cycle rollover, in `timeZone`. */
@@ -42,6 +48,8 @@ export function loadConfig(env: Env = process.env): Config {
     backplaneApiKey: read(env, "BACKPLANE_API_KEY", ""),
     workspace: read(env, "WORKSPACE", "default"),
     publicOrigin: "",
+    publicOrigins: [],
+    trustLoopbackProxy: env.TRUST_LOOPBACK_PROXY === "1",
     timeZone: read(env, "TIME_ZONE", "UTC"),
     digestCron: read(env, "DIGEST_CRON", "0 9 * * *"),
     rolloverCron: read(env, "ROLLOVER_CRON", "0 0 * * 1"),
@@ -57,18 +65,18 @@ export function loadConfig(env: Env = process.env): Config {
   // src/auth/auth.ts). Checking here fails at startup instead of at the first sign-in.
   if (!/^[A-Za-z0-9_-]{1,48}$/.test(config.workspace))
     problems.push("WORKSPACE must have 1 to 48 letters, digits, - and _");
-  // The default follows PORT, which is checked above; only an origin the operator set needs checking.
-  config.publicOrigin = read(env, "PUBLIC_ORIGIN", "http://127.0.0.1:" + config.port);
-  if (env.PUBLIC_ORIGIN) {
-    let origin: URL | undefined;
-    try {
-      origin = new URL(config.publicOrigin);
-    } catch {
-      origin = undefined;
-    }
-    if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.origin !== config.publicOrigin)
-      problems.push("PUBLIC_ORIGIN must be an origin such as https://tracker.example, without a path");
+  const listed = env.PUBLIC_ORIGINS?.trim() ? env.PUBLIC_ORIGINS.split(",").map((v) => v.trim()) : undefined;
+  config.publicOrigin = read(env, "PUBLIC_ORIGIN", listed?.[0] ?? "http://127.0.0.1:" + config.port);
+  config.publicOrigins = [...new Set(listed ?? [config.publicOrigin])];
+  if (config.publicOrigins.length > 100 || !config.publicOrigins.includes(config.publicOrigin))
+    problems.push("PUBLIC_ORIGINS must contain PUBLIC_ORIGIN and at most 100 origins");
+  for (const value of config.publicOrigins) {
+    const origin = URL.canParse(value) ? new URL(value) : undefined;
+    if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.origin !== value || origin.hostname.includes("*"))
+      problems.push((listed ? "PUBLIC_ORIGINS" : "PUBLIC_ORIGIN") + " must be an origin such as https://tracker.example, without a path");
   }
+  if (env.TRUST_LOOPBACK_PROXY && !["0", "1"].includes(env.TRUST_LOOPBACK_PROXY))
+    problems.push("TRUST_LOOPBACK_PROXY must be 0 or 1");
   try {
     new Intl.DateTimeFormat("en", { timeZone: config.timeZone });
   } catch {

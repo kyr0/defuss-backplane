@@ -469,7 +469,7 @@ function authTools(
   };
   tool(
     "auth.status",
-    "Whether auth is on, and the app's sign-in registration: origin, issuer and audience. It answers while auth is off.",
+    "Whether auth is on, and the app's sign-in registration: origin, the origins list when the app has aliases, forwardedHops when one proxy is trusted, issuer and audience. It answers while auth is off.",
     {},
     [],
     { scope: app },

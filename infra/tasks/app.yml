@@ -1,0 +1,17 @@
+- ansible.builtin.file:
+    path: "/opt/backplane-apps/services/{{ webapp.name }}"
+    state: directory
+    mode: '0755'
+- ansible.builtin.stat:
+    path: "/opt/backplane-apps/services/{{ webapp.name }}/{{ webapp.digest }}/dist/server.js"
+  register: app_binary
+- ansible.builtin.copy:
+    src: "{{ webapp.bundle }}"
+    dest: "/var/cache/backplane/app-{{ webapp.digest }}.tgz"
+    mode: '0600'
+  when: not app_binary.stat.exists
+- ansible.builtin.command:
+    argv: [systemd-run, --quiet, --collect, --wait, /usr/local/sbin/backplane-app, activate, "{{ webapp.name }}", "{{ webapp.digest }}"]
+- ansible.builtin.systemd_service:
+    name: "backplane-app@{{ webapp.name }}.service"
+    enabled: true

@@ -11,6 +11,8 @@ test("only the bot key is required; every other key has a default", () => {
     backplaneApiKey: "bot-key",
     workspace: "default",
     publicOrigin: "http://127.0.0.1:43180",
+    publicOrigins: ["http://127.0.0.1:43180"],
+    trustLoopbackProxy: false,
     timeZone: "UTC",
     digestCron: "0 9 * * *",
     rolloverCron: "0 0 * * 1",
@@ -31,8 +33,10 @@ test("the keys of .env.example, filled in, configure the service", () => {
     "DIGEST_CRON",
     "PORT",
     "PUBLIC_ORIGIN",
+    "PUBLIC_ORIGINS",
     "ROLLOVER_CRON",
     "TIME_ZONE",
+    "TRUST_LOOPBACK_PROXY",
     "WORKSPACE",
   ]);
   const config = loadConfig({
@@ -57,6 +61,8 @@ test("an empty key takes its default, as a copied .env.example leaves them", () 
     port: 43180,
     workspace: "default",
     publicOrigin: "http://127.0.0.1:43180",
+    publicOrigins: ["http://127.0.0.1:43180"],
+    trustLoopbackProxy: false,
   });
 });
 
@@ -82,4 +88,14 @@ test("one error names every invalid key", () => {
   expect(() => loadConfig({ PORT: "x", BACKPLANE_PORT: "0" })).toThrow(
     "Invalid configuration: PORT must be an integer from 1 to 65535; BACKPLANE_PORT must be an integer from 1 to 65535; BACKPLANE_API_KEY is required",
   );
+});
+
+test("all configured browser origins reach the same app; the primary must belong to that list", () => {
+  const publicOrigins = ["https://tracker.example", "https://issues.example"];
+  expect(loadConfig({ ...key, PUBLIC_ORIGINS: publicOrigins.join(","), TRUST_LOOPBACK_PROXY: "1" }))
+    .toMatchObject({ publicOrigin: publicOrigins[0], publicOrigins, trustLoopbackProxy: true });
+  for (const bad of ["https://*.example", "https://tracker.example/path", "null", "https://user@tracker.example"])
+    expect(() => loadConfig({ ...key, PUBLIC_ORIGINS: bad })).toThrow("PUBLIC_ORIGINS");
+  expect(() => loadConfig({ ...key, PUBLIC_ORIGINS: publicOrigins.join(","), PUBLIC_ORIGIN: "https://other.example" }))
+    .toThrow("PUBLIC_ORIGINS");
 });

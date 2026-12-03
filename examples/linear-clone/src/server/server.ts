@@ -48,7 +48,7 @@ export async function startServer(config: Config, options: { publicDir: string; 
   if (options.seed && (await ws.seed(options.seed))) log.info("workspace seeded", { workspace: config.workspace });
   try {
     // Registers sign-in with the backplane; a daemon without BACKPLANE_AUTH_MASTER_KEY answers UNAVAILABLE here.
-    await ws.members.configure({ origin: config.publicOrigin });
+    await ws.members.configure({ origin: config.publicOrigin, origins: config.publicOrigins, forwardedHops: config.trustLoopbackProxy ? 1 : 0 });
   } catch (error) {
     await ws.close();
     throw new Error("The backplane refused auth.configure: " + (error as Error).message);
@@ -142,6 +142,10 @@ export async function startServer(config: Config, options: { publicDir: string; 
   const server = createServer({
     host: "127.0.0.1",
     port: config.port,
+    // defuss-serve answers only for these Host values, and nginx forwards each public hostname unchanged. VERIFIED by
+    // tests/hosts.test.ts: without the public names their requests are refused.
+    allowedHosts: ["127.0.0.1", "localhost", "[::1]", ...config.publicOrigins.map((value) => new URL(value).hostname)],
+    trustedProxies: config.trustLoopbackProxy ? ["127.0.0.1"] : [],
     publicDir: options.publicDir,
     plugins: [
       rpcPlugin({ fetch: (request: Request) => route({ request }) }),

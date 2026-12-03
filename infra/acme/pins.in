@@ -1,0 +1,3 @@
+certbot==5.10.0
+acme==5.10.0
+certbot-dns-hetzner-cloud==1.1.0

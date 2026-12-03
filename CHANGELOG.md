@@ -4,6 +4,12 @@
 
 Added WebRTC signaling rooms per tenant, on by default: room protocol v1 of defuss-webrtc over HTTP through an app's proxy (`shopApp.webrtc.proxy({ tenant, path?, serverPassword? })`), the RPC namespace `webrtc` (`acme.webrtc.rooms`, `create`, `join`, `state`, `inspect`, `offer`, `answer`, `leave`), and the read-only MCP tools `webrtc.rooms` and `webrtc.inspect`. Rooms live in memory. `BACKPLANE_WEBRTC=0` switches the service off, with no namespace, tool or route. The daemon's `/apps` plugin is now named `hosted`, as it carries sign-in and signaling: `serve` diagnostics and the `endpoint` label of `http_server_request_duration` say `hosted` where they said `auth`.
 
+Added the Hetzner deployment in `infra/`: `make deploy` provisions one VM and releases this checkout to it, with the data on encrypted object storage, and `deploy-rollback`, `deploy-rotate-key`, `deploy-tunnel`, `deploy-backup`, `deploy-ssh`, `deploy-acme-check` and `deploy-check` operate it. Public apps get HTTPS for each of their hostnames ([infra/DOMAINS.md](infra/DOMAINS.md)). Deployment state lives in `.deployment/`, which git ignores.
+
+Added app aliases: `auth.configure` takes `origins`, the exact origins an app is served under, and `forwardedHops: 1` for an app behind one more proxy that overwrites the forwarding fields. `auth.status` reports both, app images carry them, and the console's sign-in form edits the whole list. A saved registration that no longer reads leaves its app unconfigured, with a warning, instead of opening it. linear-clone reads `PUBLIC_ORIGINS` and `TRUST_LOOPBACK_PROXY`, serves every listed hostname, and ships its language flags instead of loading them from a CDN.
+
+Added `examples/webrtc-signaling`: a signaling server that answers like defuss-webrtc's reference server at the root of its own origin, on the backplane's rooms, deployable as an app of the Hetzner deployment. defuss-webrtc's conformance suite passes against its bundle in the gate.
+
 Fixed: an app image that ended inside a file could crash the daemon. The import removed its staging directory while the file it was writing was still opening, and that open's error (ENOENT or EINVAL) had no listener. The import now closes the file first and answers 400.
 
 ## 0.4.0

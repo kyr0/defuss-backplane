@@ -1,0 +1,66 @@
+- name: Provision one dedicated IPv4 server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    labels: {managed-by: defuss-backplane, installation: "{{ install_id }}"}
+  tasks:
+    - name: Look up named resources before changing them
+      hetzner.hcloud.server_info:
+        name: "{{ name }}"
+      register: server
+    - hetzner.hcloud.firewall_info:
+        name: "{{ name }}-ingress"
+      register: firewall
+    - hetzner.hcloud.server_type_info:
+        name: "{{ server_type }}"
+      register: plan
+    - name: Reject name collisions, implicit resizing and non-x86 plans
+      ansible.builtin.assert:
+        that:
+          - plan.hcloud_server_type_info | length == 1
+          - plan.hcloud_server_type_info[0].architecture == 'x86'
+          - not expected_id or (server.hcloud_server_info and server.hcloud_server_info[0].id == expected_id)
+          - not server.hcloud_server_info or server.hcloud_server_info[0].labels.get('installation') == install_id
+          - not server.hcloud_server_info or server.hcloud_server_info[0].server_type == server_type
+          - not server.hcloud_server_info or server.hcloud_server_info[0].location == location
+          - not firewall.hcloud_firewall_info or firewall.hcloud_firewall_info[0].labels.get('installation') == install_id
+    - name: Preserve the published HTTPS rule until the apps and certificates are ready
+      ansible.builtin.include_tasks: tasks/firewall.yml
+      vars:
+        https_sources: >-
+          {{ (firewall.hcloud_firewall_info[0].rules | selectattr('direction', 'equalto', 'in')
+             | selectattr('port', 'equalto', '443') | map(attribute='source_ips') | first | default([]))
+             if firewall.hcloud_firewall_info else [] }}
+    - name: Register a temporary public bootstrap key for a new VM
+      hetzner.hcloud.ssh_key:
+        name: "bp-{{ install_id }}"
+        public_key: "{{ public_key }}"
+        labels: "{{ labels }}"
+      when: not server.hcloud_server_info
+    - name: Create or reconcile the protected VM
+      hetzner.hcloud.server:
+        name: "{{ name }}"
+        location: "{{ location }}"
+        server_type: "{{ server_type }}"
+        image: ubuntu-26.04
+        enable_ipv4: true
+        enable_ipv6: false
+        delete_protection: true
+        rebuild_protection: true
+        firewalls: ["{{ name }}-ingress"]
+        labels: "{{ labels }}"
+        ssh_keys: "{{ ['bp-' + install_id] if not server.hcloud_server_info else omit }}"
+        user_data: "{{ lookup('template', 'templates/cloud-init.yml.j2') if not server.hcloud_server_info else omit }}"
+        state: present
+      register: result
+    - name: Remove the creation-only project key after API injection
+      hetzner.hcloud.ssh_key:
+        name: "bp-{{ install_id }}"
+        state: absent
+    - name: Return the cloud identity to the local SSH enrollment step
+      ansible.builtin.copy:
+        dest: "{{ state_dir }}/host.json"
+        mode: '0600'
+        content: "{{ {'ip': result.hcloud_server.ipv4_address, 'id': result.hcloud_server.id} | to_json }}"

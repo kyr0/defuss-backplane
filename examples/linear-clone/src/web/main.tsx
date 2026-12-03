@@ -66,6 +66,10 @@ function show() {
 appStore.subscribe(show);
 
 // -- translation: the markup is the catalog; the choice persists, as the theme and the layout do
+// Flags come from this origin (scripts/build.ts). The switchers wait in templates until the path is set, because
+// defuss-shadcn renders a switcher as soon as it enters the document.
+ui.shadcn.languageSwitcher.configure({ flags: "/vendor/flags/{shape}/{region}.svg" });
+df$<HTMLTemplateElement>("template[data-locale-template]", app).each((_i, template) => template.replaceWith(template.content));
 const savedLocale = ui.store.persisted("vector:locale", "en");
 const locale = createI18n({ locale: savedLocale.value });
 createDomI18n(ui as never).bind(app, locale);

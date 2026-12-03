@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "defuss-serve";
@@ -148,6 +148,72 @@ test("a restart reopens every registered app, so a proxied login works without c
       await second.stop();
     }
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("an app's aliases persist with the same accounts, each can sign in, and configure replaces the set", async () => {
+  const root = await mkdtemp(join(tmpdir(), "backplane-aliases-"));
+  const env = { BACKPLANE_AUTH_MASTER_KEY: masterKey(), BACKPLANE_DATA_DIR: root };
+  const names = ["https://issues.example.org", "https://tracker.example.net"];
+  let daemon = await start(env);
+  try {
+    let shop = await connectBackplane({ app: "shop" });
+    expect(await shop.auth.configure({ origins: names, forwardedHops: 1 })).toMatchObject({ origin: names[0], origins: names, forwardedHops: 1, changed: true });
+    const member = await shop.tenant("acme").auth.addMember({ email: "multi@example.org", password });
+    // The same set in another order, with a duplicate and the primary named, is the same registration.
+    expect((await shop.auth.configure({ origin: names[0], origins: [names[1], names[0], names[1]], forwardedHops: 1 })).changed).toBe(false);
+    for (const bad of [{ origins: [] }, { origins: ["https://*.example.org"] }, { origin: "https://other.example", origins: names }, { origins: names, forwardedHops: 2 }])
+      expect(await fault(shop.auth.configure(bad as never))).toBe("INVALID_ARGUMENT 400");
+    await daemon.stop();
+    // A hand-edited entry that no longer reads costs only its own app, which configure registers again.
+    const registry = join(await realpath(root), "auth", "apps.json");
+    const saved = JSON.parse(await readFile(registry, "utf8")) as Record<string, object>;
+    await writeFile(registry, JSON.stringify({ ...saved, legacy: { origin: "https://*.example.net", mode: "cookie" } }));
+    daemon = await start(env);
+    const legacy = await connectBackplane({ app: "legacy" });
+    expect((await legacy.auth.status()).configured).toBe(false);
+    expect((await legacy.auth.configure({ origin: "https://repaired.example.net" })).changed).toBe(true);
+    shop = await connectBackplane({ app: "shop" });
+    expect(await shop.auth.status()).toMatchObject({ configured: true, origin: names[0], origins: names, forwardedHops: 1, issuer: "urn:defuss-backplane:shop" });
+    const proxy = await appProxy("shop", process.env.API_KEY!);
+    try {
+      const login = (origin: string) =>
+        fetch(proxy.origin + "/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ email: "multi@example.org", password, tenantId: "acme" }),
+        });
+      for (const origin of names) {
+        const response = await login(origin);
+        expect(response.status).toBe(200);
+        const { accessToken } = (await response.json()) as { accessToken: string };
+        expect((await shop.tenant("acme").auth.authenticate("Bearer " + accessToken)).subjectId).toBe(member.subjectId);
+      }
+      expect((await login("https://unlisted.example")).status).toBe(403);
+      // One origin replaces the set: the dropped alias can no longer sign in.
+      await shop.auth.configure({ origin: names[1] });
+      expect(await shop.auth.status()).not.toHaveProperty("origins");
+      expect((await login(names[0])).status).toBe(403);
+      expect((await login(names[1])).status).toBe(200);
+      // A registration that cannot be saved is not taken: the old one stays, in status and at sign-in. Root ignores
+      // file modes, so this part needs another user.
+      if (process.getuid?.() !== 0) {
+        await chmod(join(await realpath(root), "auth"), 0o500);
+        try {
+          expect(await fault(shop.auth.configure({ origin: "https://third.example" }))).not.toBe("OK");
+        } finally {
+          await chmod(join(await realpath(root), "auth"), 0o700);
+        }
+        expect(await shop.auth.status()).toMatchObject({ origin: names[1] });
+        expect((await login(names[1])).status).toBe(200);
+        expect((await login("https://third.example")).status).toBe(403);
+      }
+    } finally {
+      await proxy.stop();
+    }
+  } finally {
+    await daemon.stop();
     await rm(root, { recursive: true, force: true });
   }
 }, 60000);

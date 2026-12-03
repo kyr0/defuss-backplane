@@ -56,7 +56,8 @@ async function fill(root: BackplaneApi) {
   await root.scheduler.create(at("jobs"), { id: "nightly", cron: "0 3 * * *", handler: "report" });
   const later = await root.scheduler.create(at("jobs"), { id: "weekly", cron: "0 4 * * 1", handler: "report" });
   await root.scheduler.pause(at("jobs"), "weekly", { revision: later.revision, requestId: "p1" });
-  await root.auth.configure({ app: "shop" }, { origin: "http://127.0.0.1:9" });
+  // Aliases and a trusted hop travel with the image like the origin.
+  await root.auth.configure({ app: "shop" }, { origins: ["http://127.0.0.1:9", "https://shop.example"], forwardedHops: 1 });
   await root.auth.addMember(acme, { email: "ada@example.com", password: PASSWORD, claims: ["member"] });
   return (await root.auth.createApiKey(acme, { name: "agent", claims: ["member"] })).key;
 }
@@ -74,7 +75,7 @@ async function filled(root: BackplaneApi, apiKey: string) {
   // A schedule recreated after a delete has a new ID and the old one as its ref.
   const schedules = (await root.scheduler.list(at("jobs"))).items.filter((s) => s.state === "active" || s.state === "paused");
   expect(schedules.map((s) => [s.ref ?? s.id, s.state, s.cron]).sort()).toEqual([["nightly", "active", "0 3 * * *"], ["weekly", "paused", "0 4 * * 1"]]);
-  expect((await root.auth.status({ app: "shop" })).configured).toBe(true);
+  expect(await root.auth.status({ app: "shop" })).toMatchObject({ configured: true, origins: ["http://127.0.0.1:9", "https://shop.example"], forwardedHops: 1 });
   expect((await root.auth.members(acme)).items.map((m) => m.email)).toEqual(["ada@example.com"]);
   expect(await root.auth.authenticate(acme, "ApiKey " + apiKey)).toMatchObject({ app: "shop", tenantId: "acme", method: "apiKey" });
 }

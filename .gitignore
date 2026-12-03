@@ -48,3 +48,16 @@ dist/
 node_modules/
 coverage/
 .cache/
+
+# Deployment state of infra/deploy: per-host keys, secrets, the operator's env and apps manifest, release bundles.
+/.deployment/
+# A copy of another branch's work, kept only while it is ported.
+/defuss-backplane-deployment-feat/
+
+# Python tooling of infra/
+.venv/
+*.pyc
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage

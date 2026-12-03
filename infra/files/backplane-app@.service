@@ -1,0 +1,30 @@
+[Unit]
+Description=Backplane application %i
+Wants=backplane.service
+After=backplane.service network.target
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/backplane-apps/%i.bot
+ExecStart=/usr/local/sbin/backplane-app run %i
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=169.254.169.254/32
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

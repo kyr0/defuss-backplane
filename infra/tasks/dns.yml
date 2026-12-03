@@ -1,0 +1,38 @@
+- name: Find the most specific hosted zone for this name
+  ansible.builtin.set_fact:
+    matches: "{{ route.suffixes | select('in', dns_zones) | list }}"
+- ansible.builtin.assert:
+    that: matches | length > 0
+    fail_msg: "Delegate {{ route.domain }} to a primary zone visible to HETZNER_DNS_TOKEN."
+- ansible.builtin.set_fact:
+    dns_zone: "{{ matches[0] }}"
+    rrname: "{{ '@' if route.domain == matches[0] else route.domain[:-(matches[0] | length + 1)] }}"
+- ansible.builtin.assert:
+    that: (zone_inventory.hcloud_zone_info | selectattr('name', 'equalto', dns_zone) | first).mode == 'primary'
+- name: Check existing IPv4, IPv6 and alias records before modifying the name
+  hetzner.hcloud.zone_rrset_info:
+    zone: "{{ dns_zone }}"
+    name: "{{ rrname }}"
+    type: "{{ item }}"
+  loop: [A, AAAA, CNAME]
+  register: existing
+- ansible.builtin.set_fact:
+    a_records: "{{ existing.results[0].hcloud_zone_rrset_info }}"
+- ansible.builtin.assert:
+    that:
+      - existing.results[1].hcloud_zone_rrset_info | length == 0
+      - existing.results[2].hcloud_zone_rrset_info | length == 0
+      - >-
+        not a_records or a_records[0].labels.get('backplane-installation') == install_id
+        or (not a_records[0].labels.get('backplane-installation') and
+            (a_records[0].records | map(attribute='value') | list) == [ip])
+    fail_msg: "Existing DNS for {{ route.domain }} conflicts with this IPv4-only installation. Inspect the records before moving traffic."
+- name: Create or update the owned record; reuse matching external records without adopting them
+  hetzner.hcloud.zone_rrset:
+    zone: "{{ dns_zone }}"
+    name: "{{ rrname }}"
+    type: A
+    ttl: 300
+    labels: {backplane-installation: "{{ install_id }}"}
+    records: [{value: "{{ ip }}"}]
+  when: not a_records or a_records[0].labels.get('backplane-installation') == install_id

@@ -1,0 +1,132 @@
+- name: Deploy configured apps and verify their private listeners
+  hosts: backplane
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/backplane-apps/services, mode: '0755'}
+        - {path: /etc/backplane-apps, mode: '0700'}
+        - {path: /var/lib/backplane-acme, mode: '0700'}
+    - ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: files/appctl.py, dest: /usr/local/sbin/backplane-app, mode: '0755'}
+        - {src: files/app-bot.mjs, dest: /opt/backplane-apps/app-bot.mjs, mode: '0644'}
+        - {src: files/public.py, dest: /usr/local/sbin/backplane-domains, mode: '0755'}
+        - {src: files/backplane-app@.service, dest: /etc/systemd/system/backplane-app@.service, mode: '0644'}
+        - {src: files/backplane-domains.service, dest: /etc/systemd/system/backplane-domains.service, mode: '0644'}
+        - {src: files/backplane-domains.timer, dest: /etc/systemd/system/backplane-domains.timer, mode: '0644'}
+    - ansible.builtin.systemd_service:
+        daemon_reload: true
+    - ansible.builtin.copy:
+        src: "/opt/defuss-backplane/releases/{{ release_sha }}/bun"
+        remote_src: true
+        dest: /opt/backplane-apps/bun
+        mode: '0755'
+    - ansible.builtin.command:
+        argv: "{{ ['/usr/local/sbin/backplane-domains', 'begin'] + (public_apps | map(attribute='name') | list) }}"
+    - ansible.builtin.include_tasks: tasks/app.yml
+      loop: "{{ public_apps }}"
+      loop_control: {loop_var: webapp, label: "{{ webapp.name }}"}
+
+- name: Reconcile IPv4 records in the authoritative Hetzner Cloud DNS project
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    HCLOUD_TOKEN: "{{ lookup('env', 'HETZNER_DNS_TOKEN') }}"
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - hetzner.hcloud.zone_info:
+      register: zone_inventory
+    - ansible.builtin.set_fact:
+        dns_zones: "{{ zone_inventory.hcloud_zone_info | map(attribute='name') | list }}"
+    - ansible.builtin.include_tasks: tasks/dns.yml
+      loop: "{{ web_routes }}"
+      loop_control: {loop_var: route, label: "{{ route.domain }}"}
+
+- name: Issue browser certificates and publish the verified apps
+  hosts: backplane
+  become: true
+  gather_facts: false
+  vars:
+    acme: /var/lib/backplane-acme
+    venv: "/opt/backplane-apps/acme-{{ lookup('file', 'acme/requirements.lock') | hash('sha256') }}"
+  tasks:
+    - name: Install the pinned DNS-01 client for new certificates and unattended renewals
+      when: public_apps | length > 0
+      block:
+        - ansible.builtin.apt:
+            name: python3-venv
+            state: present
+            lock_timeout: 300
+        - ansible.builtin.copy:
+            src: acme/requirements.lock
+            dest: "{{ acme }}/requirements.lock"
+            mode: '0600'
+        - ansible.builtin.command:
+            argv: [/usr/bin/python3, -m, venv, "{{ venv }}"]
+            creates: "{{ venv }}/bin/python"
+        - ansible.builtin.shell: |
+            set -eu
+            {{ venv }}/bin/python -m pip --disable-pip-version-check install --require-hashes --only-binary=:all: -r {{ acme }}/requirements.lock
+            {{ venv }}/bin/certbot plugins --config-dir {{ acme }}/config --work-dir {{ acme }}/work --logs-dir {{ acme }}/logs | grep -q '^\* dns-hetzner-cloud$'
+            touch {{ venv }}/installed
+          args:
+            creates: "{{ venv }}/installed"
+        - ansible.builtin.file:
+            src: "{{ venv }}/bin/certbot"
+            dest: "{{ acme }}/certbot"
+            state: link
+        - ansible.builtin.copy:
+            dest: "{{ acme }}/dns.ini"
+            mode: '0600'
+            content: "dns_hetzner_cloud_api_token = {{ lookup('env', 'HETZNER_DNS_TOKEN') }}\n"
+          no_log: true
+          diff: false
+    - ansible.builtin.copy:
+        dest: /var/lib/backplane-acme/desired.json
+        mode: '0600'
+        content: "{{ {'apps': public_apps | map(attribute='name') | list, 'routes': web_routes, 'email': acme_email, 'ip': ip} | to_json }}"
+    - ansible.builtin.template:
+        src: templates/apps-nginx.conf.j2
+        dest: /var/lib/backplane-acme/candidate.conf
+        mode: '0600'
+    - ansible.builtin.command:
+        argv: [systemd-run, --quiet, --collect, --wait, /usr/local/sbin/backplane-domains, publish]
+    - ansible.builtin.systemd_service:
+        name: backplane-domains.timer
+        state: "{{ 'started' if public_apps else 'stopped' }}"
+        enabled: "{{ public_apps | length > 0 }}"
+
+- name: Retire DNS records owned by this installation after successful publication
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    HCLOUD_TOKEN: "{{ lookup('env', 'HETZNER_DNS_TOKEN') }}"
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - ansible.builtin.include_tasks: tasks/retire-dns.yml
+      loop: "{{ dns_zones }}"
+      loop_control: {loop_var: dns_zone}
+
+
+- name: Expose HTTPS only after verified publication or close it after the last removal
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    labels: {managed-by: defuss-backplane, installation: "{{ install_id }}"}
+    https_sources: "{{ web_cidrs }}"
+  tasks:
+    - ansible.builtin.include_tasks: tasks/firewall.yml

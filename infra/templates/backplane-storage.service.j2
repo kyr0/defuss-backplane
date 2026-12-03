@@ -1,0 +1,18 @@
+[Unit]
+Description=Encrypted S3QL filesystem for defuss-backplane
+Wants=network-online.target
+After=network-online.target
+Before=backplane.service
+
+[Service]
+Type=notify
+UMask=0077
+ExecStart=/usr/bin/mount.s3ql --systemd --log none --keep-cache --allow-other --compress zlib-1 --cachesize 4194304 --metadata-backup-interval 300 --dirty-block-upload-delay 2 --cachedir /var/cache/backplane-s3ql --authfile /etc/backplane/s3ql {{ storage_url }} /srv/backplane
+ExecStartPost=/usr/bin/install -m 0600 /etc/backplane/s3ql /run/backplane-mounted-auth
+ExecStop=/usr/bin/umount.s3ql /srv/backplane
+TimeoutStartSec=5min
+TimeoutStopSec=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

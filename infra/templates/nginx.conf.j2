@@ -1,0 +1,33 @@
+server {
+    listen {{ ip }}:43127 ssl;
+    server_name {{ ip }};
+    ssl_certificate /etc/backplane/server.crt;
+    ssl_certificate_key /etc/backplane/server.key;
+    ssl_client_certificate /etc/backplane/ca.crt;
+    ssl_verify_client on;
+    ssl_protocols TLSv1.3;
+    ssl_conf_command Groups {{ 'SecP384r1MLKEM1024' if tls_profile == 'pq' else 'SecP384r1MLKEM1024:X25519MLKEM768' }};
+{% if tls_profile == 'pq' %}
+    ssl_conf_command SignatureAlgorithms mldsa87;
+{% endif %}
+    ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256;
+    ssl_session_tickets off;
+    client_max_body_size 0;
+    access_log off;
+    if ($ssl_client_serial != "{{ client_serial }}") { return 403; }
+    if ($host != "{{ ip }}") { return 421; }
+    location / {
+        proxy_pass http://127.0.0.1:43127;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host 127.0.0.1:43127;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}

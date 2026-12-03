@@ -1,0 +1,10 @@
+[Unit]
+Description=Check public TLS certificates and app credentials twice daily
+
+[Timer]
+OnCalendar=*-*-* 02,14:00:00 UTC
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

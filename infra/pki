@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Private operator CA signs IP-address server certificates and a dedicated client.
+set -euo pipefail
+umask 077
+cd "$1"
+ip=$2
+tmp=$(mktemp -d ./pki.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+case "$3" in
+    pq) algorithm=(-algorithm ML-DSA-87); hash= ;;
+    hybrid) algorithm=(-algorithm EC -pkeyopt ec_paramgen_curve:secp384r1); hash=-sha384 ;;
+    *) exit 2 ;;
+esac
+key() { openssl genpkey "${algorithm[@]}" -out "$1"; }
+if [[ ! -s ca.key ]]; then
+    [[ ! -e ca.crt ]] || { echo "Restore the CA key matching ca.crt" >&2; exit 1; }
+    key "$tmp/ca.key"
+    mv "$tmp/ca.key" ca.key
+fi
+if [[ ! -s ca.crt ]]; then
+    openssl req -x509 -new ${hash:+"$hash"} -key ca.key -days 3650 -subj '/CN=Backplane deployment CA' \
+        -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$tmp/ca.crt"
+    mv "$tmp/ca.crt" ca.crt
+fi
+matches() { cmp -s <(openssl pkey -in "$1.key" -pubout) <(openssl x509 -in "$1.crt" -noout -pubkey); }
+if ! matches ca || ! openssl x509 -in ca.crt -checkend 2592000 -noout >/dev/null; then
+    echo "Repair or rotate the deployment CA before deploying." >&2; exit 1
+fi
+for peer in server client; do
+    if [[ -s $peer.key && -s $peer.crt ]] && matches "$peer" && openssl x509 -in "$peer.crt" -checkend 2592000 -noout >/dev/null \
+        && openssl verify -CAfile ca.crt "$peer.crt" >/dev/null \
+        && { [[ $peer == client ]] || openssl verify -CAfile ca.crt -verify_ip "$ip" server.crt >/dev/null; }; then continue; fi
+    if [[ ! -s $peer.key ]]; then key "$tmp/$peer.key"; mv "$tmp/$peer.key" "$peer.key"; fi
+    openssl req -new ${hash:+"$hash"} -key "$peer.key" -subj "/CN=backplane-$peer" -out "$tmp/req"
+    { echo 'basicConstraints=critical,CA:FALSE'; echo 'keyUsage=critical,digitalSignature'
+      echo "extendedKeyUsage=${peer}Auth"; if [[ $peer == server ]]; then echo "subjectAltName=IP:$ip"; fi; } > "$tmp/ext"
+    openssl x509 -req ${hash:+"$hash"} -in "$tmp/req" -CA ca.crt -CAkey ca.key -set_serial "0x$(openssl rand -hex 16)" \
+        -days 365 -extfile "$tmp/ext" -out "$tmp/$peer.crt"
+    mv "$tmp/$peer.crt" "$peer.crt"
+done

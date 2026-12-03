@@ -1,0 +1,15 @@
+- hetzner.hcloud.zone_rrset_info:
+    zone: "{{ dns_zone }}"
+    label_selector: "backplane-installation={{ install_id }}"
+  register: owned
+- hetzner.hcloud.zone_rrset:
+    zone: "{{ dns_zone }}"
+    name: "{{ rr.name }}"
+    type: A
+    state: absent
+  loop: "{{ owned.hcloud_zone_rrset_info }}"
+  loop_control: {loop_var: rr, label: "{{ rr.name }}.{{ dns_zone }}"}
+  when:
+    - rr.type == 'A'
+    - rr.labels.get('backplane-installation') == install_id
+    - (dns_zone if rr.name == '@' else rr.name + '.' + dns_zone) not in hostnames

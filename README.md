@@ -2,6 +2,8 @@
 
 Local, unified low-level persistence and logic layer RPC service for application service backend and MCP agents. One process serves [defuss-rpc](https://github.com/kyr0/defuss-rpc), MCP, streaming file routes, health probes and metrics on the same port through [defuss-serve](https://github.com/kyr0/defuss-serve). Each bucket belongs to one app, tenant and service.
 
+`make deploy` puts this checkout on one Hetzner VM, with its data on encrypted object storage and optional HTTPS for apps under several domains. [Deployment guide](infra/README.md)
+
 ## Quick start
 
 Install the package in your application's directory.
@@ -212,7 +214,7 @@ const server = createServer({ host: "127.0.0.1", port: 3000, plugins: [shopApp.a
 const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("authorization") ?? "");
 ```
 
-`configure` registers the app with its public origin, the only origin whose pages may send sign-in writes; calling it again with a new origin changes it. Sign-in hands the refresh token to the page in the response body and sets no cookie, so it works over plain HTTP in every browser. VERIFIED: linear-clone's e2e signs in, reloads and opens a second tab in Chromium, Firefox and WebKit. `configure` refuses a `mode` field, which earlier versions took; registrations saved with one open by their origin. The daemon reopens every registered app after a restart. `auth.proxy()` is a [defuss-serve](https://github.com/kyr0/defuss-serve) plugin that mounts at `/auth`, where the daemon serves each app's sign-in, and sends the connection's key in `X-Backplane-Key`; with another server, forward `/auth/*` to `/apps/<app>/auth/*` with that field yourself. In the browser, `createAuthClient({ baseUrl: location.origin + "/auth", refreshTokens })` from `defuss-auth/client` signs in and refreshes. `refreshTokens` keeps the token across reloads and tabs; linear-clone's `src/web/session.ts` keeps it in a defuss-store store persisted to localStorage.
+`configure` registers the app with its exact public origins: `{ origin }` for one, or `{ origins: ["https://tracker.example.org", "https://issues.example.net"] }` for an app served under several names, whose first entry is the primary unless `origin` names another one. Only pages of these origins may send sign-in writes, and a wildcard is refused. Calling `configure` again replaces the set and keeps the app's accounts. An app behind one more proxy that overwrites the forwarding fields, such as the deployment's nginx, adds `forwardedHops: 1`, so sign-in limits count the browser's address instead of the proxy's. Sign-in hands the refresh token to the page in the response body and sets no cookie, so it works over plain HTTP in every browser. VERIFIED: linear-clone's e2e signs in, reloads and opens a second tab in Chromium, Firefox and WebKit. `configure` refuses a `mode` field, which earlier versions took; registrations saved with one open by their origin. The daemon reopens every registered app after a restart. `auth.proxy()` is a [defuss-serve](https://github.com/kyr0/defuss-serve) plugin that mounts at `/auth`, where the daemon serves each app's sign-in, and sends the connection's key in `X-Backplane-Key`; with another server, forward `/auth/*` to `/apps/<app>/auth/*` with that field yourself. In the browser, `createAuthClient({ baseUrl: location.origin + "/auth", refreshTokens })` from `defuss-auth/client` signs in and refreshes. `refreshTokens` keeps the token across reloads and tabs; linear-clone's `src/web/session.ts` keeps it in a defuss-store store persisted to localStorage.
 
 `authenticate` checks a `Bearer` access token or an `ApiKey` against live state, so a revoked key or a removed member fails on the next call. It returns `{ app, subjectId, subjectKind, tenantId, claims, method, credentialId, sessionId }` and fails for a credential of another tenant. There is no email delivery, so there is no self sign-up and no password reset. Accounts come from these calls:
 
@@ -225,7 +227,7 @@ const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("
 | `listApiKeys()`, `revokeApiKey(id)` | The tenant's agent keys, and ending one. |
 | `members({ limit?, after? })` | A page of the tenant's members as `{ items, next }`, each with `subjectId`, `email`, `status`, `claims` and times; pass `next` as `after` for the following page. A page can hold fewer than `limit` items, because accounts of other tenants are skipped. |
 
-`shopApp.auth.status()` says whether auth is on and how the app registered: `{ app, enabled, configured, origin, issuer, audience }`, the last three once it is configured. It answers while auth is off, so it shows why the other calls fail.
+`shopApp.auth.status()` says whether auth is on and how the app registered: `{ app, enabled, configured, origin, issuer, audience }`, the last three once it is configured, with `origins` when the app has aliases and `forwardedHops` when it trusts one more proxy. It answers while auth is off, so it shows why the other calls fail.
 
 Agents debug sign-in over MCP with five read-only tools: `auth.status`, `auth.members`, `auth.listApiKeys`, `bots.list` and `admins.list`. They show no password, session or key secret, and a bot reads only its own apps. Every call that creates or changes an account, a key or a bot stays RPC-only. Why not MCP for those too: a new key or password would land in the agent's transcript, and whoever holds the root key makes them over RPC. VERIFIED by tests/auth.test.ts.
 
@@ -266,6 +268,8 @@ A backend or a bot signals over RPC with `acme.webrtc`. A protected room takes i
 | `inspect(room)` | Members and how many offers and answers wait, without the signals and without a heartbeat. |
 
 A fault's message starts with the protocol's code, such as `ROOM_NOT_FOUND: Room "lobby" does not exist`, and its status gives the backplane code: `INVALID_ARGUMENT` (400), `UNAUTHORIZED` (401), `NOT_FOUND` (404) or `ALREADY_EXISTS` (409). Agents get two read-only tools, `webrtc.rooms` and `webrtc.inspect`. They never return a signal, because offers and answers carry ICE candidates with the peers' IP addresses, and an agent cannot complete a WebRTC connection anyway. VERIFIED by tests/webrtc.test.ts.
+
+`examples/webrtc-signaling` is a standalone server built this way: it serves protocol v1 at the root of its own origin, so it replaces the reference server for any client, and the Hetzner deployment runs it as an app.
 
 `BACKPLANE_WEBRTC=0` switches the service off. The daemon then serves no `webrtc` RPC namespace, no `webrtc.*` tool and no signaling route, so calls fail with `NOT_FOUND`.
 

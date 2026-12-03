@@ -1,0 +1,20 @@
+{
+  "name": "webrtc-signaling",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A WebRTC signaling server compatible with defuss-webrtc's reference server, on defuss-backplane's rooms.",
+  "license": "MIT",
+  "author": "Aron Homberg",
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "start": "bun dist/server.js",
+    "lint": "oxlint --deny-warnings src tests scripts",
+    "test": "bun test ./tests"
+  },
+  "devDependencies": {
+    "defuss-webrtc": "0.2.0",
+    "oxlint": "1.94.0"
+  }
+}

@@ -1,0 +1,13 @@
+# Copy to .deployment/apps.yml. Replace the sample names with your delegated Hetzner zones.
+apps:
+  - name: linear-clone
+    port: 43180
+    domains:
+      - tracker.example.org
+      - issues.example.net
+    env:
+      WORKSPACE: vector
+      TIME_ZONE: Europe/Berlin
+# For another app, add a list item with name, port, domains and artifact.
+# artifact is a directory relative to the repo root containing dist/server.js
+# and optionally input/. The backplane app identity must match name.

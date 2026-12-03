@@ -1,0 +1,18 @@
+#cloud-config
+disable_root: true
+ssh_pwauth: false
+users:
+  - name: deploy
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    ssh_authorized_keys:
+      - {{ public_key | to_json }}
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-backplane.conf
+    permissions: '0644'
+    content: |
+      {{ lookup('file', 'files/sshd.conf') | indent(6) }}
+runcmd:
+  - [sh, -ec, "ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub | tee -a /etc/issue > /dev/console"]
+  - [systemctl, reload, ssh]

@@ -18,9 +18,14 @@ export const PROXY_KEY_HEADER = "x-backplane-key";
  * lives as long as the daemon. */
 const HOST_HEADER = "x-backplane-host";
 
-/** The app's public origin. Sign-in hands the refresh token to the page, which keeps it (defuss-auth 0.3.0 has no
- * cookie mode), so the origin is all an app registers. */
-export type Registration = { origin: string };
+/** The app's exact public origins: `origin` alone, or `origins` for an app served under several names, whose first
+ * entry is the primary unless `origin` names another of them. Only these origins may send sign-in writes. Sign-in
+ * hands the refresh token to the page, which keeps it (defuss-auth 0.3.0 has no cookie mode). `forwardedHops: 1`
+ * trusts one proxy in front of the app, such as the deployment's nginx, for the client address that rate limits use. */
+export type Registration = ({ origin: string; origins?: string[] } | { origin?: string; origins: string[] }) & { forwardedHops?: 0 | 1 };
+/** A registration as `apps.json` keeps it and `status` reports it: `origins` only with aliases, sorted after the primary,
+ * and `forwardedHops` only when 1, so the same registration always reads the same. */
+type Stored = { origin: string; origins?: string[]; forwardedHops?: 1 };
 export type Member = { subjectId: string; email: string; claims: string[]; created: boolean };
 /** A tenant member as `members` lists it: no password, session or key. */
 export type MemberInfo = { subjectId: string; email: string; status: string; claims: string[]; createdAt: number; updatedAt: number };
@@ -30,6 +35,8 @@ export type AuthStatus = {
   enabled: boolean;
   configured: boolean;
   origin?: string;
+  origins?: string[];
+  forwardedHops?: 1;
   issuer?: string;
   audience?: string;
 };
@@ -52,21 +59,31 @@ function tenantId(scope: TenantScope) {
     throw new TypeError("Auth needs a tenant name of 1 to 48 letters, digits, - and _");
   return tenant;
 }
-function registration(input: unknown): Registration {
-  const record = (input ?? {}) as Partial<Registration>;
+function registration(input: unknown): Stored {
+  const record = (input ?? {}) as Partial<{ origin: string; origins: string[]; forwardedHops: number }>;
   // A caller written for cookie mode fails here, instead of believing the refresh token sits in a cookie.
   if ("mode" in record) throw new TypeError("mode was removed: sign-in always hands the refresh token to the page");
-  const { origin } = record;
-  let url: URL | undefined;
-  try {
-    url = new URL(origin as string);
-  } catch {
-    url = undefined;
+  const { origin, origins, forwardedHops = 0 } = record;
+  if (origins !== undefined && (!Array.isArray(origins) || !origins.length || origins.length > 100))
+    throw new TypeError("origins must list 1 to 100 exact HTTP(S) origins");
+  const values: unknown[] = origins ?? [origin];
+  const primary = origin ?? values[0];
+  for (const value of values) {
+    const url = typeof value === "string" && URL.canParse(value) ? new URL(value) : undefined;
+    // A wildcard would let any subdomain's pages send sign-in writes, so each origin is one exact name.
+    if (!url || !["http:", "https:"].includes(url.protocol) || url.origin !== value || url.hostname.includes("*"))
+      throw new TypeError("origin must be the app's public origin, such as https://tracker.example");
   }
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.origin !== origin)
-    throw new TypeError("origin must be the app's public origin, such as https://tracker.example");
-  return { origin: origin as string };
+  if (typeof primary !== "string" || !values.includes(primary)) throw new TypeError("origin must be one of origins");
+  if (forwardedHops !== 0 && forwardedHops !== 1) throw new TypeError("forwardedHops must be 0 or 1");
+  const aliases = [...new Set(values as string[])].filter((value) => value !== primary).sort();
+  return { origin: primary, ...(aliases.length ? { origins: [primary, ...aliases] } : {}), ...(forwardedHops === 1 ? { forwardedHops } : {}) };
 }
+/** Reads a registration saved by an earlier version: one from before 0.3.0 carries a `mode`, which no longer counts. */
+const saved = (record: object) => {
+  const { mode: _mode, ...rest } = record as { mode?: unknown };
+  return registration(rest);
+};
 const strings = (value: unknown, name: string) => {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length > 256 || !value.every((v) => typeof v === "string"))
@@ -85,19 +102,25 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
   const directory = join(root, "auth");
   const secret = randomBytes(32).toString("base64url");
   let open: Awaited<ReturnType<typeof createAuthHost>> | undefined;
-  const apps: Record<string, Registration> = {};
+  const apps: Record<string, Stored> = Object.create(null);
   /** Apps whose authority an app delete, export or import holds closed (`detach`); `configure` refuses them. */
   const detached = new Set<string>();
   const registry = join(directory, "apps.json");
   if (masterKey) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     open = await createAuthHost({ directory, masterKey, credential: { header: HOST_HEADER, secret } });
-    const saved: Record<string, { origin: string }> = await readFile(registry, "utf8").then(
+    const stored: Record<string, object> = await readFile(registry, "utf8").then(
       (text) => JSON.parse(text),
       (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? {} : Promise.reject(error)),
     );
-    // Registrations from before 0.3.0 carry a `mode`; only the origin still counts.
-    for (const [app, r] of Object.entries(saved)) apps[app] = { origin: r.origin };
+    // One entry that no longer reads, such as a hand-edited one, costs only its own app: it stays unconfigured until
+    // `auth.configure` registers it again, which reopens the same authority.
+    for (const [app, record] of Object.entries(stored))
+      try {
+        apps[app] = saved(record);
+      } catch (error) {
+        warn(`auth app did not open app=${app} error="${(error as Error).message}"`);
+      }
   }
   const host = new Proxy({} as NonNullable<typeof open>, {
     get: (_target, name) => {
@@ -109,10 +132,13 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
   // The issuer stays fixed: defuss-auth refuses to reopen an authority under another issuer, and an app's origin changes
   // with its port or domain. VERIFIED by tests/auth.test.ts. Only allowedOrigins follows the origin.
   const issuer = (app: string) => "urn:defuss-backplane:" + app;
-  const options = (app: string, r: Registration) => ({
+  const options = (app: string, r: Stored) => ({
     issuer: issuer(app),
     audience: app,
-    http: { allowedOrigins: [r.origin], authorizeAdmin: tenantAdmin("admin") },
+    // defuss-auth drops forwardedHops and http before its configuration fingerprint, so changing either reopens the
+    // same authority. VERIFIED in defuss-auth 0.3.0 dist/host.mjs `open`.
+    forwardedHops: r.forwardedHops ?? 0,
+    http: { allowedOrigins: r.origins ?? [r.origin], authorizeAdmin: tenantAdmin("admin") },
     // defuss-auth's own tenant `default` would take in every new account, so a person added to one tenant would also
     // be a member of the app's `default` tenant, which every other tenant mirrors (structure/structure.ts).
     defaultTenant: { autoJoin: false },
@@ -122,7 +148,7 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
    * migrates from. VERIFIED by tests/auth.test.ts. Why open it once as it was made instead of hard-coding the old
    * fingerprint: the fingerprint is defuss-auth's hash of its own options, which only defuss-auth computes. The
    * migration changes no account: memberships of tenant `default` made before stay. */
-  async function openApp(app: string, r: Registration) {
+  async function openApp(app: string, r: Stored) {
     try {
       await host.open(app, options(app, r));
     } catch (error) {
@@ -184,9 +210,10 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
       );
     },
     api: {
-      /** Registers the app, or changes its origin. The origin is the only one whose pages may send writes; the
-       * issuer is `urn:defuss-backplane:<app>` and the audience the app's name. There is no email, so accounts come
-       * from `addMember`. */
+      /** Registers the app, or replaces its origins. Only pages of those origins may send sign-in writes; the issuer
+       * is `urn:defuss-backplane:<app>` and the audience the app's name, so accounts stay when the origins change.
+       * There is no email, so accounts come from `addMember`. An authority that fails to open under the new
+       * registration opens again under the old one. */
       configure: (scope: AppScope, input: Registration) =>
         serial(async () => {
           const app = appName(scope);
@@ -194,12 +221,22 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
           // An app delete, export or import holds the auth directory (apps/apps.ts); opening it now would write there.
           if (detached.has(app)) throw new BackplaneError("UNAVAILABLE", "The app is being exported, imported or deleted; try again later");
           const known = apps[app];
-          if (known && known.origin === wanted.origin && host.get(app))
-            return { app, ...wanted, changed: false };
+          const wasOpen = Boolean(host.get(app));
+          if (known && wasOpen && JSON.stringify(known) === JSON.stringify(wanted)) return { app, ...wanted, changed: false };
           await host.close(app);
-          await openApp(app, wanted);
-          apps[app] = wanted;
-          await persist();
+          try {
+            await openApp(app, wanted);
+            apps[app] = wanted;
+            await persist();
+          } catch (error) {
+            // Back to the registration from before the call, in memory as in the open authority, so status and the
+            // next persist never name origins the authority does not use.
+            if (known) apps[app] = known;
+            else delete apps[app];
+            await host.close(app);
+            if (known && wasOpen) await openApp(app, known);
+            throw error;
+          }
           return { app, ...wanted, changed: true };
         }),
       /** What an agent needs to debug sign-in: whether auth is on and the app's registration. Unlike the other
@@ -209,7 +246,7 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
         const r = apps[app];
         if (!open) return { app, enabled: false, configured: false };
         if (!r || !open.get(app)) return { app, enabled: true, configured: false };
-        return { app, enabled: true, configured: true, origin: r.origin, issuer: issuer(app), audience: app };
+        return { app, enabled: true, configured: true, ...r, issuer: issuer(app), audience: app };
       },
       /** The tenant's members, one page of the app's accounts at a time, skipping accounts of other tenants, so a page
        * can hold fewer than `limit`. `next` is the `after` of the following page, null after the last one. */
@@ -348,15 +385,17 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
         if (open) await open.close(app);
         return apps[app] ?? null;
       }),
-    /** Opens the app again under `r`, over its files or those an image import wrote. */
+    /** Opens the app again under `r`, over its files or those an image import wrote; an image's registration is read
+     * like a saved one, aliases and forwarded hops included. */
     attach: (app: string, r: Registration) =>
       serial(async () => {
         if (!open) throw authOff();
+        const wanted = saved(r);
         await open.close(app);
-        await openApp(app, r);
+        await openApp(app, wanted);
         detached.delete(app);
-        if (apps[app]?.origin !== r.origin) {
-          apps[app] = { origin: r.origin };
+        if (JSON.stringify(apps[app]) !== JSON.stringify(wanted)) {
+          apps[app] = wanted;
           await persist();
         }
       }),
