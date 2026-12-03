@@ -117,3 +117,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-03T11:13:11Z s=ade869d8 FINDING CHANGELOG.md:5 + ARCH.md:35 + tests/auth.test.ts:155 + src/auth/auth.ts:openApp (B evidence, P precision) learn=none: wording; vae.py prose findings=0
 2026-12-03T11:13:11Z s=ade869d8 FINDING package.json:3 version + src/daemon/tools.ts + src/daemon/telemetry.ts + scripts/e2e.ts + CHANGELOG.md:3 learn=none: release numbering is the human's decision
 2026-12-03T11:13:11Z s=ade869d8 FINDING probe-signin.png learn=none: one-off leftover
+2026-12-03T12:10:54Z s=ade869d8 FINDING Makefile:setup learn=none: only a CI run on a fresh Ubuntu runner shows the missing libraries; the next run's result is the check
+2026-12-03T12:10:54Z s=ade869d8 FINDING package.json:scripts.prepublishOnly learn=none: a release-process choice, consistent with the sibling package

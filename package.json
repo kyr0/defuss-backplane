@@ -34,7 +34,8 @@
     "build": "pkgroll --clean-dist --license=dist/THIRD-PARTY-LICENSES.txt && bun scripts/build-admin.ts",
     "lint": "oxlint --deny-warnings src tests scripts admin && tsc --noEmit && tsc -p tests && tsc -p scripts && tsc -p admin",
     "test": "bun test ./tests",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "prepublishOnly": "make verify"
   },
   "dependencies": {
     "defuss-brotli": "0.3.0",

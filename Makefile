@@ -13,10 +13,12 @@ export RUN
 help: ## list the verbs with their usage (default goal)
 	@awk -F':.*## ' '/^[a-zA-Z0-9_ -]+:.*## /{printf "  %-12s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
 
+# Under CI (GitHub Actions sets CI=true) setup also installs the browsers' system libraries, through sudo: an Ubuntu
+# runner lacks some that Firefox and WebKit need (VERIFIED: run 47099789046). A developer's machine keeps its own.
 setup: ## install locked development dependencies (mise supplies pinned runtimes), Chromium, Firefox, WebKit and a missing .env
 	@if command -v mise >/dev/null 2>&1; then mise install; fi
 	bun install --frozen-lockfile
-	./node_modules/.bin/playwright-core install chromium firefox webkit
+	./node_modules/.bin/playwright-core install $(if $(CI),--with-deps) chromium firefox webkit
 	@$(MAKE) -s env
 
 build: ## build the ESM package, types and executable
