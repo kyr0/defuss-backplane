@@ -10,7 +10,8 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "lint": "oxlint --deny-warnings src tests scripts && tsc --noEmit",
-    "test": "bun test ./tests"
+    "test": "bun test ./tests",
+    "members": "bun scripts/members.ts"
   },
   "dependencies": {
     "defuss-auth": "0.3.0",

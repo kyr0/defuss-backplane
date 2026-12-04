@@ -50,6 +50,7 @@ export async function authScenario(
         () => auth.addMember({ email: "none@example.com" }),
         () => auth.removeMember("none"),
         () => auth.setPassword("none", "none"),
+        () => auth.setStatus("none", "disabled"),
         () => auth.createApiKey({ name: "none" }),
         () => auth.listApiKeys(),
         () => auth.members(),
@@ -124,6 +125,15 @@ export async function authScenario(
       const rest = (await env.tool("auth.members", { scope, page: { limit: 500, after: first.next } })) as { items: { subjectId: string }[] };
       const seen = [...(first.items as { subjectId: string }[]), ...rest.items].map((m) => m.subjectId);
       assert.ok(seen.includes(member!.subjectId), "the member is on one of the pages");
+    });
+    await step("a disabled member cannot sign in and their token fails at once; enabled again, they sign in", async () => {
+      assert.deepEqual(await auth.setStatus(member!.subjectId, "disabled"), { subjectId: member!.subjectId, status: "disabled" });
+      await refused(auth.authenticate("Bearer " + token));
+      assert.equal((await login(password)).status, 401);
+      assert.deepEqual(await auth.setStatus(member!.subjectId, "active"), { subjectId: member!.subjectId, status: "active" });
+      const answer = await login(password);
+      assert.equal(answer.status, 200);
+      token = ((await answer.json()) as { accessToken: string }).accessToken;
     });
     await step("setPassword replaces the member's password", async () => {
       await auth.setPassword(member!.subjectId, password + " changed");

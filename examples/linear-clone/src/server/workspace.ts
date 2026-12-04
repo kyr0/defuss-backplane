@@ -187,6 +187,25 @@ export async function openWorkspace(options: {
     else await people.update(person, { subject });
   }
 
+  /** Every member account of the workspace's tenant, read page by page. Agents are service accounts, not members. */
+  async function accounts() {
+    const items: Awaited<ReturnType<typeof tenant.auth.members>>["items"] = [];
+    for (let after: string | null | undefined; after !== null; ) {
+      const page = await tenant.auth.members({ limit: 500, ...(after ? { after } : {}) });
+      items.push(...page.items);
+      after = page.next;
+    }
+    return items;
+  }
+  /** The member with this email, as defuss-auth stores emails: trimmed and lowercased. */
+  async function account(email: string) {
+    const wanted = email.trim().toLowerCase();
+    const found = (await accounts()).find((m) => m.email === wanted);
+    if (!found) throw new NotFound("No member with the email " + wanted + " in workspace " + options.workspace);
+    const person = (await people.query({ filters: where("subject", found.subjectId), limit: 1 })).rows[0];
+    return { ...found, person: person?.id ?? null };
+  }
+
   return {
     log,
     today,
@@ -207,6 +226,23 @@ export async function openWorkspace(options: {
         const member = await tenant.auth.addMember({ email: input.email, password: input.password });
         await link(input.person, member.subjectId, input.name ?? input.person);
         return { person: input.person, subjectId: member.subjectId, created: member.created };
+      },
+      /** The members with their status and the person each acts as. */
+      async list() {
+        const persons = new Map((await all(people)).map((p) => [p.subject, p.id]));
+        return (await accounts()).map((m) => ({ email: m.email, person: persons.get(m.subjectId) ?? null, status: m.status, subjectId: m.subjectId }));
+      },
+      /** Disables a member's account, which signs them out everywhere at once, or enables it again. */
+      async setStatus(email: string, status: "active" | "disabled") {
+        const member = await account(email);
+        await tenant.auth.setStatus(member.subjectId, status);
+        return { email: member.email, person: member.person, status };
+      },
+      /** Gives a member a new password; their sign-ins end at once. */
+      async resetPassword(email: string, password: string) {
+        const member = await account(email);
+        await tenant.auth.setPassword(member.subjectId, password);
+        return { email: member.email, person: member.person, changed: true };
       },
       /** An agent's API key, acting as a person of its own (`agent-<name>` unless `person` is given). The key is
        * returned once. */

@@ -54,6 +54,10 @@ try {
   const who = await tenant.authenticate("Bearer " + accessToken);
   assert.deepEqual([who.subjectId, who.tenantId, who.claims], [member.subjectId, "acme", ["member"]]);
   steps.push("authenticate");
+  await tenant.setStatus(member.subjectId, "disabled");
+  assert.notEqual(await code(tenant.authenticate("Bearer " + accessToken)), "OK");
+  await tenant.setStatus(member.subjectId, "active");
+  steps.push("setStatus");
   await tenant.setPassword(member.subjectId, password + " again");
   steps.push("setPassword");
   const key = await tenant.createApiKey({ name: "agent", claims: ["member"] });

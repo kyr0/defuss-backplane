@@ -19,11 +19,27 @@ Each verb prints JSON, one object per line; `FORMAT=text` prints readable lines.
 Then give a person a sign-in, and an agent a key:
 
 ```sh
-make member EMAIL=aron@example.com PERSON=aron < pw.txt    # a sign-in for the seeded person aron; password from stdin
-make apikey AGENT=triage                                   # an agent's API key, acting as person agent-triage
+bun run members create aron@example.com aron "Aron"   # a sign-in for the seeded person aron; asks for the password
+make apikey AGENT=triage                              # an agent's API key, acting as person agent-triage
 ```
 
-Open `http://127.0.0.1:43180/` and sign in. On its first start in an empty workspace, the app seeds `input/seed.json`, the scaffold's team, 15 issues, comments, activity and inbox, with dates moved to today. The seeded people have no sign-in until `make member` gives them one. The app sends no email, so there is no self sign-up and no password reset.
+Open `http://127.0.0.1:43180/` and sign in. On its first start in an empty workspace, the app seeds `input/seed.json`, the scaffold's team, 15 issues, comments, activity and inbox, with dates moved to today. The seeded people have no sign-in until `bun run members create` gives them one. The app sends no email, so there is no self sign-up and no self-service password reset: an operator manages members.
+
+## Members
+
+`bun run members` manages the people who sign in, on this machine or, with `--remote`, on the [Hetzner deployment](../../infra/DOMAINS.md):
+
+```sh
+bun run members [--remote] create <email> <person> [name]   # a sign-in for the person, created when the ID is new
+bun run members [--remote] disable <email>                  # the account is switched off; its sign-ins end at once
+bun run members [--remote] enable <email>                   # switched on again, with the same password
+bun run members [--remote] reset-password <email>           # a new password; the member's sign-ins end at once
+bun run members [--remote] list                             # every member with status and person
+```
+
+`create` and `reset-password` ask for the password twice without echo, or read one line from a pipe (`… < pw.txt`). The password goes to the account command on stdin, never in its arguments. Each command prints one JSON line and exits 1 on a refusal. Locally the command uses this directory's `.env`. With `--remote` it runs on the deployed VM, in the active release with the app's scoped bot key, through the repository's `infra/deploy admin` over the operator's pinned SSH connection. That needs the checkout with `.deployment/` and, once an hour, the SSH key's passphrase.
+
+Disabling keeps the account, its password and the person it acts as, so `enable` restores it as it was. The status belongs to the account in the app, so it holds in every workspace of the app. VERIFIED by tests/auth.test.ts and the e2e: a disabled member's existing token fails on its next call and their sign-in answers 401; after a reset the old password and the old tokens fail. `make member EMAIL=… PERSON=… [DISPLAY=…]` is `create` under make.
 
 VERIFIED: the service exits with code 1 and one log line when its configuration is invalid or the backplane's `/readyz` does not answer, and with 0 on `SIGTERM` (tests/cli.test.ts). `make start` then reports `"state":"dead"` with the last stderr lines.
 
@@ -85,7 +101,7 @@ A failed call answers with a code in its message, such as `REVISION_CONFLICT(iss
 | `make e2e-live` | Runs the deep suite against the backplane that `.env` names, on a second instance of the built app, and writes `output/deep-live.json`. The app `make start` runs and its workspace stay untouched. |
 | `make mcp-config` | Writes the app's MCP entry, `{"type":"http","url":"http://127.0.0.1:<PORT>/mcp","headers":{"Authorization":"ApiKey <AGENT_API_KEY>"}}` under `linear-clone`, into `.mcp.json` here and at the repository root, where the backplane's entry is. Other entries stay. |
 | `make bot` | Writes a new key of this app's bot user into `.env` as `BACKPLANE_API_KEY`. It reads the root key from the repository root's `.env` on stdin, so the key shows in no process list. It rotates the key of an existing bot named `linear-clone`, so there is never a second one. Run `make restart` after it. |
-| `make member` | `EMAIL=… PERSON=<id> [DISPLAY=<name>]`, the password on stdin: gives the person a sign-in, creating the person when the ID is new. |
+| `make member` | `EMAIL=… PERSON=<id> [DISPLAY=<name>]`: `bun run members create`, which asks for the password or reads a pipe. See [Members](#members) for disable, enable, reset-password and list. |
 | `make apikey` | `AGENT=<name> [PERSON=<id>]`: an agent's API key, acting as person `agent-<name>` unless `PERSON` is given. Prints the key once. |
 | `make bench` | Times `Issues.list` over 1,000 issues and writes `output/bench.json`. |
 | `make health`, `make healthz` | Ask the running app's `/readyz` and `/livez` and print the answer as JSON. Readiness also needs the backplane. Each exits 1 unless the probe passes. |

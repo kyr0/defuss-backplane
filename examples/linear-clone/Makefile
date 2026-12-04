@@ -75,8 +75,8 @@ ROOT_KEY = sed -n 's/^API_KEY=//p' $(ROOT)/.env | tail -n 1
 bot: ## a new key for this app's bot user, made with the root key from $(ROOT)/.env, into .env as BACKPLANE_API_KEY; prints JSON
 	@$(ROOT_KEY) | bun src/server/admin.ts bot
 
-member: ## give a person a sign-in: EMAIL=… PERSON=<id> [DISPLAY=<name>], the password read from stdin; prints JSON
-	@bun src/server/admin.ts member "$(EMAIL)" "$(PERSON)" "$(DISPLAY)"
+member: ## give a person a sign-in: EMAIL=… PERSON=<id> [DISPLAY=<name>]; asks for the password (or reads a pipe); prints JSON
+	@bun scripts/members.ts create "$(EMAIL)" "$(PERSON)" "$(DISPLAY)"
 
 apikey: ## an agent's API key, acting as person agent-<name>: AGENT=<name> [PERSON=<id>]; prints it once as JSON
 	@bun src/server/admin.ts apikey "$(AGENT)" "$(PERSON)"

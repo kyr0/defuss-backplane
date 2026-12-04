@@ -222,7 +222,8 @@ const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("
 | --- | --- |
 | `addMember({ email, password?, claims? })` | Grants the person access to the tenant with `claims`, creating the account if the email is new. The password applies to a new account only. |
 | `removeMember(subjectId)` | Ends the person's access to the tenant. Their tokens fail on the next call. |
-| `setPassword(subjectId, password)` | Replaces a member's password. At least 15 characters. |
+| `setPassword(subjectId, password)` | Replaces a member's password. At least 15 characters. Their tokens fail on the next call. |
+| `setStatus(subjectId, "disabled" \| "active")` | Disables the member's account or enables it again; claims and password stay. A disabled account cannot sign in, and its tokens fail on the next call. The status belongs to the account, so it holds in every tenant of the app. |
 | `createApiKey({ name, claims? })` | A service account in the tenant with one key, for an agent. The key is returned once. |
 | `listApiKeys()`, `revokeApiKey(id)` | The tenant's agent keys, and ending one. |
 | `members({ limit?, after? })` | A page of the tenant's members as `{ items, next }`, each with `subjectId`, `email`, `status`, `claims` and times; pass `next` as `after` for the following page. A page can hold fewer than `limit` items, because accounts of other tenants are skipped. |

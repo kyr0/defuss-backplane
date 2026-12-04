@@ -71,6 +71,18 @@ test("an app's proxy logs a member in, and authenticate names them live, in thei
     await acme.revokeApiKey(agent.id);
     expect(await fault(acme.authenticate("ApiKey " + agent.key))).toBe("UNAUTHORIZED 401");
     expect(await fault(backplane.tenant("other").auth.revokeApiKey(agent.id))).toBe("NOT_FOUND 404");
+    // A disabled account cannot sign in and its token fails at once; enabled again, it signs in with the same password.
+    expect(await acme.setStatus(ada.subjectId, "disabled")).toEqual({ subjectId: ada.subjectId, status: "disabled" });
+    expect(await fault(acme.authenticate(bearer))).toBe("UNAUTHORIZED 401");
+    expect((await proxy.post("/login", { email: "ada@example.com", password, tenantId: "acme" })).status).toBe(401);
+    expect((await acme.members()).items.find((m) => m.subjectId === ada.subjectId)?.status).toBe("disabled");
+    expect(await fault(acme.setStatus(ada.subjectId, "deleted" as never))).toBe("INVALID_ARGUMENT 400");
+    expect(await fault(backplane.tenant("other").auth.setStatus(ada.subjectId, "active"))).toBe("NOT_FOUND 404");
+    expect(await acme.setStatus(ada.subjectId, "active")).toEqual({ subjectId: ada.subjectId, status: "active" });
+    const again = await proxy.post("/login", { email: "ada@example.com", password, tenantId: "acme" });
+    expect(again.status).toBe(200);
+    const fresh = "Bearer " + ((await again.json()) as { accessToken: string }).accessToken;
+    expect((await acme.authenticate(fresh)).subjectId).toBe(ada.subjectId);
     // A removed member's token fails on its next call, before it expires.
     await acme.removeMember(ada.subjectId);
     expect(await fault(acme.authenticate(bearer))).not.toBe("OK");

@@ -5,10 +5,11 @@ from pathlib import Path
 import stat
 import tarfile
 import tempfile
+import shlex
 import unittest
 
 from apps import build_app, load_apps
-from controller import cidrs
+from controller import admin_command, cidrs
 from files import appctl, public
 
 
@@ -105,6 +106,20 @@ class Firewall(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cidrs(bad)
 
+
+
+
+class Admin(unittest.TestCase):
+    def test_every_word_reaches_the_vm_as_typed(self):
+        args = ["member", "create", "o'brien@example.org", "ob", "Ada; rm -rf / $(id)"]
+        line = admin_command("linear-clone", args)
+        self.assertEqual(shlex.split(line)[-7:], ["admin", "linear-clone", *args])
+        self.assertIn("EnvironmentFile=/etc/backplane-apps/linear-clone.bot", shlex.split(line))
+
+    def test_an_invalid_app_name_is_refused(self):
+        for bad in ("../etc", "a b", "Linear", "", "-x"):
+            with self.assertRaises(ValueError):
+                admin_command(bad, ["member", "list"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -297,6 +297,15 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
         await (await member(scope, subjectId)).setPassword(subjectId, password);
         return { changed: true };
       },
+      /** Disables a member's account or enables it again; claims and password stay. VERIFIED (tests/auth.test.ts): a
+       * disabled account cannot sign in, and its tokens fail on their next call, because defuss-auth checks the status
+       * live. The status belongs to the account, so it holds in every tenant of the app. Removing the member instead
+       * would drop the claims, and the person's records would point at a subject that no longer belongs. */
+      async setStatus(scope: TenantScope, subjectId: string, status: "active" | "disabled") {
+        if (status !== "active" && status !== "disabled") throw new TypeError('status must be "active" or "disabled"');
+        const user = await (await member(scope, subjectId)).updateUser(subjectId, { status });
+        return { subjectId, status: user.status };
+      },
       /** A service account in the tenant with one key, for an agent; the key is returned once. */
       async createApiKey(scope: TenantScope, input: { name: string; claims?: string[] }): Promise<NewApiKey> {
         const auth = authority(scope);

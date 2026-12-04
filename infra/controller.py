@@ -147,6 +147,17 @@ def ssh(state, key, ip):
             "-oGlobalKnownHostsFile=/dev/null", "-i", str(key), f"deploy@{ip}"]
 
 
+def admin_command(app, args):
+    """The VM-side line for `admin APP ARGS...`: the app's packaged admin entry under its scoped bot, as DOMAINS.md runs it
+    by hand, with stdin and stdout passed through. ssh hands the line to the remote shell, so every word is quoted; the
+    app name is checked as appctl checks it."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", app):
+        raise ValueError("Invalid app name")
+    return shlex.join(["sudo", "systemd-run", "--quiet", "--collect", "--wait", "--pipe", "-p", "DynamicUser=yes",
+                       "-p", f"EnvironmentFile=/etc/backplane-apps/{app}.bot",
+                       "/usr/local/sbin/backplane-app", "admin", app, *args])
+
+
 def rotate(state, key, ip):
     # A surviving pending key makes every interruption before/after revocation retryable.
     pending = state / "next-key"
@@ -328,8 +339,12 @@ def check():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["deploy", "check", "rotate-key", "rollback", "backup", "tunnel", "ssh", "acme-check"])
-    action = parser.parse_args().action
+    parser.add_argument("action", choices=["deploy", "check", "rotate-key", "rollback", "backup", "tunnel", "ssh", "acme-check", "admin"])
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="admin only: APP COMMAND..., e.g. linear-clone member list")
+    parsed = parser.parse_args()
+    action = parsed.action
+    if (action == "admin") != bool(parsed.args):
+        parser.error("admin takes APP COMMAND..., and no other action takes arguments")
     if action == "check":
         return check()
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,48}[a-z0-9]|[a-z]", NAME):
@@ -356,6 +371,10 @@ def main():
         if action == "ssh":
             fcntl.flock(lock, fcntl.LOCK_UN)
             os.execvp("ssh", [*conn[:-1], "-t", conn[-1]])
+        if action == "admin":
+            # An account command is no controller transaction; a deploy may run beside it.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            os.execvp("ssh", [*conn, admin_command(parsed.args[0], parsed.args[1:])])
         if action == "tunnel":
             fcntl.flock(lock, fcntl.LOCK_UN)
             os.execvp("ssh", [*conn[:-1], "-oExitOnForwardFailure=yes", "-oServerAliveInterval=30",

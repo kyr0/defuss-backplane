@@ -74,7 +74,7 @@ test("the account commands give a person a sign-in from stdin and print an agent
     code: await child.exited,
     out: JSON.parse((await new Response(child.stdout).text()).trim()),
   });
-  const member = await result(admin(["member", "ada@example.com", "ada", "Ada Lovelace"], "correct horse battery staple\n"));
+  const member = await result(admin(["member", "create", "ada@example.com", "ada", "Ada Lovelace"], "correct horse battery staple\n"));
   expect(member).toMatchObject({ code: 0, out: { ok: true, person: "ada", created: true } });
   const agent = await result(admin(["apikey", "Triage Bot"]));
   expect(agent).toMatchObject({ code: 0, out: { ok: true, person: "agent-triage-bot" } });
@@ -87,9 +87,36 @@ test("the account commands give a person a sign-in from stdin and print an agent
   } finally {
     await ws.close();
   }
-  expect(await result(admin(["member", "bob@example.com", "bob"]))).toMatchObject({ code: 1, out: { ok: false, fix: expect.stringContaining("password") } });
-  expect(await result(admin(["member"]))).toMatchObject({ code: 1, out: { ok: false, error: "EMAIL and PERSON are required" } });
+  expect(await result(admin(["member", "create", "bob@example.com", "bob"]))).toMatchObject({ code: 1, out: { ok: false, fix: expect.stringContaining("pipe") } });
+  expect(await result(admin(["member", "create", "bob@example.com"], "pw\n"))).toMatchObject({ code: 1, out: { ok: false, error: "PERSON is required" } });
+  expect(await result(admin(["member", "disable"]))).toMatchObject({ code: 1, out: { ok: false, error: "EMAIL is required" } });
+  expect(await result(admin(["member", "remove", "ada@example.com"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("usage") } });
+  expect(await result(admin(["member", "enable", "nobody@example.com"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("No member") } });
   expect(await result(admin(["nothing"]))).toMatchObject({ code: 1, out: { ok: false } });
+});
+
+test("bun run members creates, lists, disables, enables and resets a member, the password from a pipe", async () => {
+  // The project directory as cwd, as an operator runs it; the environment names the test daemon and workspace.
+  const members = async (args: string[], stdin = "") => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/members.ts"), ...args], {
+      env: { PATH: process.env.PATH ?? "", BACKPLANE_PORT: String(daemon.port), BACKPLANE_API_KEY: daemon.apiKey, WORKSPACE: "operators" },
+      stdin: new Blob([stdin]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, out: out.trim() ? JSON.parse(out) : null, err };
+  };
+  const status = async () => (await members(["list"])).out.members.find((m: { email: string }) => m.email === "lin@example.com");
+  expect(await members(["create", "lin@example.com", "lin", "Lin"], "first passphrase\n")).toMatchObject({ code: 0, out: { ok: true, person: "lin", created: true } });
+  expect(await status()).toMatchObject({ person: "lin", status: "active" });
+  expect(await members(["disable", "lin@example.com"])).toMatchObject({ code: 0, out: { ok: true, status: "disabled" } });
+  expect(await status()).toMatchObject({ status: "disabled" });
+  expect(await members(["enable", "lin@example.com"])).toMatchObject({ code: 0, out: { ok: true, status: "active" } });
+  expect(await members(["reset-password", "lin@example.com"], "second passphrase\n")).toMatchObject({ code: 0, out: { ok: true, changed: true } });
+  // Refused before any command runs: an unknown command, a missing argument and an empty password.
+  for (const args of [["remove", "lin@example.com"], ["disable"], []]) expect(await members(args)).toMatchObject({ code: 1, out: null, err: expect.stringContaining("usage: bun run members") });
+  expect(await members(["reset-password", "lin@example.com"], "\n")).toMatchObject({ code: 1, err: expect.stringContaining("empty") });
 });
 
 test("the bot command writes the app's bot key into .env, keeps it on setup, rotates it when forced, and names each fix", async () => {

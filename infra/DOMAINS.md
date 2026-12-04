@@ -43,17 +43,17 @@ Open either HTTPS address to reach the same workspace. Accounts and data are sha
 
 ### Give a person access
 
-The sample app sends no signup email. In the SSH session opened by `make deploy-ssh`, run the packaged member command. Replace the email, person ID and display name. Enter the password in the Bash prompt.
+The sample app sends no signup email. From the app's directory, run its member command against the deployment. It asks for the password on your terminal:
 
 ```bash
-read -rsp 'New member password: ' member_password && echo
-printf '%s\n' "$member_password" | sudo systemd-run --quiet --collect --wait --pipe \
-  -p DynamicUser=yes -p EnvironmentFile=/etc/backplane-apps/linear-clone.bot \
-  /usr/local/sbin/backplane-app admin linear-clone member ada@example.org ada 'Ada'
-unset member_password
+cd examples/linear-clone
+bun run members --remote create ada@example.org ada 'Ada'
+bun run members --remote list
 ```
 
-The command uses the active release's workspace and its scoped bot. The existing `apikey NAME [PERSON]` command also works through this entry point. Its output contains the new agent credential.
+`disable`, `enable` and `reset-password` take the email ([examples/linear-clone/README.md](../examples/linear-clone/README.md#members)). The command uses the active release's workspace and its scoped bot.
+
+Under it, `infra/deploy admin APP COMMAND...` runs any app's packaged `dist/admin.js` on the VM over the pinned SSH connection, with stdin and stdout passed through: `systemd-run --pipe` as a dynamic user, with `/etc/backplane-apps/APP.bot` as its environment. Every word is quoted for the remote shell. linear-clone's `apikey NAME [PERSON]` works this way too, as `infra/deploy admin linear-clone apikey triage`; its output contains the new agent credential.
 
 ## Add another app
 

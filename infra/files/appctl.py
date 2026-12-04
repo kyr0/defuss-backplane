@@ -124,7 +124,7 @@ def main():
         raise ValueError("Invalid app name")
     if action in ("run", "admin"):
         if action == "admin" and (not args or args[0] not in ("member", "apikey")):
-            raise ValueError("Use admin APP member EMAIL PERSON [NAME] or admin APP apikey NAME [PERSON]")
+            raise ValueError("Use admin APP member COMMAND... or admin APP apikey NAME [PERSON]")
         trial = Path("/run/backplane-app-" + name)
         release = (trial if action == "run" and trial.is_symlink() else ROOT / name / "current").resolve(strict=True)
         os.chdir(release)

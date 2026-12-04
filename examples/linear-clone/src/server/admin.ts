@@ -1,7 +1,11 @@
-/** VERIFIED: tests/cli.test.ts. The operator's account commands, for `make member`, `make apikey` and `make bot`,
- * since the app sends no email and so has no self sign-up. Each reads the configuration as the service does and prints
- * one JSON line.
- * - `member <email> <person> [name]` reads the password from stdin and gives the person a sign-in.
+/** VERIFIED: tests/cli.test.ts. The account commands, since the app sends no email and so has no self sign-up. They run
+ * where the app runs: here under `scripts/members.ts`, `make apikey` and `make bot`, and on a deployed VM as
+ * `backplane-app admin linear-clone …`. Each reads the configuration as the service does and prints one JSON line.
+ * Passwords come from stdin, never from the arguments, which other users of the machine can read.
+ * - `member create <email> <person> [name]` gives the person a sign-in, with the password from stdin.
+ * - `member disable <email>` and `member enable <email>` switch a member's account off and on again.
+ * - `member reset-password <email>` sets the password from stdin; both end the member's sign-ins at once.
+ * - `member list` names every member with status and person.
  * - `apikey <name> [person]` prints an agent's API key once.
  * - `bot [--if-needed]` reads the daemon's root key from stdin and writes a key of this app's bot user into `.env`.
  *   It rotates the key of an existing bot of that name rather than adding a second bot. With `--if-needed`, which
@@ -16,8 +20,9 @@ const fail = (error: string, fix?: string): never => {
   console.log(JSON.stringify({ ok: false, error, ...(fix ? { fix } : {}) }));
   process.exit(1);
 };
-if (command !== "member" && command !== "apikey" && command !== "bot")
-  fail("usage: admin.ts member <email> <person> [name] | apikey <name> [person] | bot [--if-needed]");
+const USAGE =
+  "usage: admin.ts member create <email> <person> [name] | member disable|enable|reset-password <email> | member list | apikey <name> [person] | bot [--if-needed]";
+if (command !== "member" && command !== "apikey" && command !== "bot") fail(USAGE);
 let config;
 try {
   config = loadConfig();
@@ -71,13 +76,30 @@ const ws = await openWorkspace({
   workspace: config!.workspace,
   timeZone: config!.timeZone,
 });
+/** The password on stdin, without the line break that ends it. */
+async function password() {
+  const text = (await new Response(Bun.stdin.stream()).text()).replace(/\r?\n$/, "");
+  return text || fail("the password is read from stdin and was empty", "bun run members asks for it, or pipe it in");
+}
+async function member(verb?: string, email?: string, person?: string, name?: string) {
+  if (verb === "list") return { members: await ws.members.list() };
+  if (!email) return fail("EMAIL is required", USAGE);
+  switch (verb) {
+    case "create":
+      return ws.members.add({ email, password: await password(), person: person || fail("PERSON is required", USAGE), name: name || undefined });
+    case "disable":
+    case "enable":
+      return ws.members.setStatus(email, verb === "disable" ? "disabled" : "active");
+    case "reset-password":
+      return ws.members.resetPassword(email, await password());
+    default:
+      return fail(USAGE);
+  }
+}
 try {
   if (command === "member") {
-    const [email, person, name] = args;
-    if (!email || !person) fail("EMAIL and PERSON are required", "make member EMAIL=ada@example.com PERSON=ada < password.txt");
-    const password = (await new Response(Bun.stdin.stream()).text()).replace(/\r?\n$/, "");
-    if (!password) fail("the password is read from stdin and was empty", "make member EMAIL=… PERSON=… < password.txt");
-    console.log(JSON.stringify({ ok: true, ...(await ws.members.add({ email: email!, password, person: person!, name: name || undefined })) }));
+    const [verb, email, person, name] = args;
+    console.log(JSON.stringify({ ok: true, ...(await member(verb, email, person, name)) }));
   } else {
     const [name, person] = args;
     if (!name) fail("AGENT is required", "make apikey AGENT=triage");

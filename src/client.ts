@@ -296,6 +296,8 @@ export async function connectBackplane(options: {
             run(rpc.auth.addMember(members, member)),
           removeMember: (subjectId: string) => run(rpc.auth.removeMember(members, subjectId)),
           setPassword: (subjectId: string, password: string) => run(rpc.auth.setPassword(members, subjectId, password)),
+          /** Disables a member's account, which ends its sign-ins at once, or enables it again. */
+          setStatus: (subjectId: string, status: "active" | "disabled") => run(rpc.auth.setStatus(members, subjectId, status)),
           createApiKey: (key: { name: string; claims?: string[] }) => run(rpc.auth.createApiKey(members, key)),
           /** The tenant's members with email, status and claims; pass `next` as `after` for the next page. */
           members: (page?: { limit?: number; after?: string }) => run(rpc.auth.members(members, page)),

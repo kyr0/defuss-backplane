@@ -22,7 +22,8 @@ flowchart LR
 | `src/server/api.ts` | The RPC namespaces, and the translation of failures into coded faults. |
 | `src/server/jobs.ts` | The two scheduled jobs, their schedules and the guard that admits only the backplane's callbacks. |
 | `src/server/identity.ts` | Who sent a call: the backplane's `auth.authenticate`, the person the subject links to, and the call run as that person. |
-| `src/server/admin.ts` | `make member` and `make apikey`. |
+| `src/server/admin.ts` | The account commands, run where the app runs: `member create\|disable\|enable\|reset-password\|list`, `apikey` and `bot`. |
+| `scripts/members.ts` | The operator's `bun run members`: asks for passwords and runs `admin.ts member` here or, with `--remote`, the deployed release's through `infra/deploy admin`. |
 | `src/server/server.ts`, `cli.ts` | The listener, uploads and downloads, MCP, startup checks and shutdown. |
 | `src/web` | The frontend: a store, actions, and views as JSX components. |
 
@@ -43,7 +44,9 @@ The app runs no timer. At startup it creates or updates two schedules in the bac
 
 ## Why the backplane signs people in
 
-The app keeps no accounts: the backplane hosts one auth authority per app, and the app forwards its `/auth` routes there with `ws.members.proxy()`. The alternative, an authority inside the app, would put a second store, signing keys and their rotation into every app, while the backplane already keeps the app's other state. Each person in the workspace links to at most one auth subject, so an issue's actor stays a workspace person and not an account ID. `make member` and `make apikey` create accounts because the app sends no email.
+The app keeps no accounts: the backplane hosts one auth authority per app, and the app forwards its `/auth` routes there with `ws.members.proxy()`. The alternative, an authority inside the app, would put a second store, signing keys and their rotation into every app, while the backplane already keeps the app's other state. Each person in the workspace links to at most one auth subject, so an issue's actor stays a workspace person and not an account ID. `bun run members` and `make apikey` create accounts because the app sends no email.
+
+Member management is split in two, because a deployed app runs on a VM the operator reaches only over SSH. `admin.ts` does the work with the app's own configuration and bot key, wherever the app runs. `scripts/members.ts` runs on the operator's machine: it asks for passwords there, so they are never typed into a remote terminal, and hands them on stdin, never in arguments, which other users of a machine can read in the process list. For `--remote` it calls the repository's controller, which already holds the VM's pinned host key and the operator's SSH key. A second SSH setup in the app would duplicate both. Disabling uses the backplane's `auth.setStatus` and not `removeMember`. Removal drops the member's claims, so re-enabling would need them again, while a disabled account keeps everything and only stops signing in.
 
 ## Why the frontend morphs
 

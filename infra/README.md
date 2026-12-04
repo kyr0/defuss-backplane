@@ -47,6 +47,7 @@ Keep an encrypted offline copy of **`.deployment/hosts/<DEPLOY_NAME>/`**, especi
 | `make deploy-rollback` | Select the previous successfully activated binary against the current data. |
 | `make deploy-tunnel` | Forward operator localhost:43127 to the daemon. The upstream typed client works unchanged. Keep this terminal open. |
 | `make deploy-ssh` | Open the pinned operator shell. Use `sudo journalctl -u backplane.service` for application logs. |
+| `infra/deploy admin APP COMMAND...` | Run the app's packaged account command (`dist/admin.js`) on the VM under its scoped bot, stdin and stdout passed through. linear-clone's `bun run members --remote` uses it. |
 | `make deploy-rotate-key` | Add a fresh encrypted SSH key, prove a new connection, replace the operator's authorized keys, prove another connection, then retire the old key. Rerun after interruption. |
 | `make deploy-acme-check` | Exercise certificate renewal for each published hostname against the ACME staging service. |
 | `make deploy-backup` | Wait for a quiescent snapshot, encrypted restic backup and repository check. |

@@ -88,6 +88,32 @@ test("an account without a person, a token of another workspace and a removed me
   expect(await status((await client(other, { Authorization: authorization })).Issues.list())).toBe(401);
 });
 
+test("a disabled member is signed out at once and cannot sign in until enabled; a reset password ends their sign-ins", async () => {
+  const server = await start("default");
+  const login = (password: string) =>
+    fetch(server.url + "/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: server.url },
+      body: JSON.stringify({ email: "grace@example.com", password, tenantId: "default" }),
+    });
+  const { authorization } = await signIn(server, { email: "Grace@Example.com", person: "grace", name: "Grace Hopper" });
+  const members = server.ws.members;
+  // The email matches as typed in another case, as defuss-auth stores it lowercased.
+  expect(await members.setStatus(" GRACE@example.com ", "disabled")).toEqual({ email: "grace@example.com", person: "grace", status: "disabled" });
+  expect(await status((await client(server, { Authorization: authorization })).Issues.list())).toBe(401);
+  expect((await login(PASSWORD)).status).toBe(401);
+  expect((await members.list()).find((m) => m.email === "grace@example.com")).toMatchObject({ person: "grace", status: "disabled" });
+  expect(await members.setStatus("grace@example.com", "active")).toMatchObject({ status: "active" });
+  const again = (await (await login(PASSWORD)).json()) as { accessToken: string };
+  const fresh = "Bearer " + again.accessToken;
+  expect(await status((await client(server, { Authorization: fresh })).Issues.list())).toBe(200);
+  expect(await members.resetPassword("grace@example.com", "a new long passphrase")).toEqual({ email: "grace@example.com", person: "grace", changed: true });
+  expect(await status((await client(server, { Authorization: fresh })).Issues.list())).toBe(401);
+  expect((await login(PASSWORD)).status).toBe(401);
+  expect((await login("a new long passphrase")).status).toBe(200);
+  await expect(members.setStatus("nobody@example.com", "disabled")).rejects.toThrow("No member with the email nobody@example.com");
+});
+
 test("an agent's API key works over MCP as the agent's own person, until it is revoked", async () => {
   const server = await start("default");
   const agentKey = await server.ws.members.addAgent({ name: "Triage Bot" });

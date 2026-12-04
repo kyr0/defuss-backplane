@@ -319,7 +319,8 @@ async function run() {
     ).key;
     const appEnv = { BACKPLANE_PORT: String(backplanePort), BACKPLANE_API_KEY: botKey, TIME_ZONE: "UTC" };
     children.push(await launch(["bun", "dist/server.js"], app, { ...appEnv, PORT: String(port) }, / INFO listening /));
-    const member = admin(root, appEnv, ["member", EMAIL, "aron"], PASSWORD + "\n");
+    const members = (args: string[], input = "") => admin(root, appEnv, args, input, "scripts/members.ts");
+    const member = members(["create", EMAIL, "aron"], PASSWORD + "\n");
     log("member", { person: "aron", created: String((member as { created?: boolean }).created) });
     const base = "http://127.0.0.1:" + port + "/";
     log("services ready", { url: base });
@@ -367,6 +368,29 @@ async function run() {
     for (const [step, error] of await checkApi(base.slice(0, -1), join(work, "mcp.json"))) {
       checks.push({ browser: "rpc+mcp", step, ok: !error, ...(error ? { error } : {}) });
       log(error ? "FAIL" : "pass", { browser: "rpc+mcp", step: JSON.stringify(step), ...(error ? { error: JSON.stringify(error) } : {}) });
+    }
+    // The operator's member commands against the built app's sign-in, after the browsers are done with the member.
+    const signIn = (password: string) =>
+      fetch(base + "auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: base.slice(0, -1) },
+        body: JSON.stringify({ email: EMAIL, password, tenantId: "default" }),
+      }).then((r) => r.status);
+    const listed = () => {
+      const found = (members(["list"]) as unknown as { members: { email: string; person: string; status: string }[] }).members.find((m) => m.email === EMAIL);
+      return found && { email: found.email, person: found.person, status: found.status };
+    };
+    const memberSteps: [string, () => Promise<unknown>, unknown][] = [
+      ["members list names the member with person and status", async () => listed(), { email: EMAIL, person: "aron", status: "active" }],
+      ["members disable: the member cannot sign in", async () => (members(["disable", EMAIL]), [listed()?.status, await signIn(PASSWORD)]), ["disabled", 401]],
+      ["members enable: the member signs in again", async () => (members(["enable", EMAIL]), await signIn(PASSWORD)), 200],
+      ["members reset-password: the new password signs in, the old one no longer", async () => (members(["reset-password", EMAIL], PASSWORD + " anew\n"), [await signIn(PASSWORD), await signIn(PASSWORD + " anew")]), [401, 200]],
+    ];
+    for (const [step, check, want] of memberSteps) {
+      const got = await check().catch((error: Error) => error.message);
+      const ok = JSON.stringify(got) === JSON.stringify(want);
+      checks.push({ browser: "cli", step, ok, ...(ok ? {} : { error: "got " + JSON.stringify(got) }) });
+      log(ok ? "pass" : "FAIL", { browser: "cli", step: JSON.stringify(step), ...(ok ? {} : { got: JSON.stringify(got) }) });
     }
     // The deep suite in a workspace of its own, on a second instance of the built app against the same backplane.
     for (const r of await runDeep({ root, work: join(work, "deep"), backplane: { port: backplanePort, apiKey: botKey } })) {

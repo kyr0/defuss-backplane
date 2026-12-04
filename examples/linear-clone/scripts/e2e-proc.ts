@@ -40,16 +40,16 @@ export const stop = (child: ChildProcess) =>
     child.kill("SIGTERM");
   });
 
-/** Runs `make member` or `make apikey`'s command, `src/server/admin.ts`, with the instance's settings and `input` on
- * stdin, and returns its JSON line; a failure throws with that line. */
-export function admin(root: string, env: Record<string, string>, args: string[], input = "") {
-  const r = spawnSync("bun", [join(root, "src/server/admin.ts"), ...args], {
+/** Runs an operator command, `src/server/admin.ts` (`make apikey`) or `scripts/members.ts` (`bun run members`), with the
+ * instance's settings and `input` on stdin, and returns its JSON line; a failure throws with that line. */
+export function admin(root: string, env: Record<string, string>, args: string[], input = "", script = "src/server/admin.ts") {
+  const r = spawnSync("bun", [join(root, script), ...args], {
     cwd: root,
     env: { PATH: process.env.PATH ?? "", ...env },
     input,
     encoding: "utf8",
   });
   const out = JSON.parse(r.stdout.trim() || "{}") as { ok?: boolean; key?: string; error?: string };
-  if (r.status !== 0 || !out.ok) throw new Error("admin.ts " + args[0] + " failed: " + (r.stdout || r.stderr));
+  if (r.status !== 0 || !out.ok) throw new Error(script + " " + args[0] + " failed: " + (r.stdout || r.stderr));
   return out;
 }
