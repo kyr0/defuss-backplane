@@ -30,12 +30,15 @@ Open `http://127.0.0.1:43180/` and sign in. On its first start in an empty works
 `bun run members` manages the people who sign in, on this machine or, with `--remote`, on the [Hetzner deployment](../../infra/DOMAINS.md):
 
 ```sh
-bun run members [--remote] create <email> <person> [name]   # a sign-in for the person, created when the ID is new
+bun run members [--remote] create <email> <person> [name] --scopes member   # a sign-in for the person, created when the ID is new
+bun run members [--remote] update-scopes <email> --scopes member,admin      # replaces what the member may do
 bun run members [--remote] disable <email>                  # the account is switched off; its sign-ins end at once
 bun run members [--remote] enable <email>                   # switched on again, with the same password
 bun run members [--remote] reset-password <email>           # a new password; the member's sign-ins end at once
-bun run members [--remote] list                             # every member with status and person
+bun run members [--remote] list                             # every member with scopes, status and person
 ```
+
+The commands and flags are the backplane's own `bun run members` and defuss-notes'. `--scopes` is required on `create`: `member` uses the workspace, and `admin` also manages its members. A member holding neither is refused on every call, and an agent's key from `make apikey` holds `member`. VERIFIED: tests/cli.test.ts and tests/auth.test.ts.
 
 `create` and `reset-password` ask for the password twice without echo, or read one line from a pipe (`… < pw.txt`). The password goes to the account command on stdin, never in its arguments. Each command prints one JSON line and exits 1 on a refusal. Locally the command uses this directory's `.env`. With `--remote` it runs on the deployed VM, in the active release with the app's scoped bot key, through the repository's `infra/deploy admin` over the operator's pinned SSH connection. That needs the checkout with `.deployment/` and, once an hour, the SSH key's passphrase.
 

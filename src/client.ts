@@ -246,6 +246,7 @@ export async function connectBackplane(options: {
       list: () => run(rpc.admins.list()),
       setAccess: (id: string, access: Access) => run(rpc.admins.setAccess(id, access)),
       setPassword: (id: string, password: string) => run(rpc.admins.setPassword(id, password)),
+      setStatus: (id: string, status: "active" | "disabled") => run(rpc.admins.setStatus(id, status)),
       remove: (id: string) => run(rpc.admins.remove(id)),
     },
     /** What this client's key stands for. */
@@ -298,6 +299,7 @@ export async function connectBackplane(options: {
           setPassword: (subjectId: string, password: string) => run(rpc.auth.setPassword(members, subjectId, password)),
           /** Disables a member's account, which ends its sign-ins at once, or enables it again. */
           setStatus: (subjectId: string, status: "active" | "disabled") => run(rpc.auth.setStatus(members, subjectId, status)),
+          setClaims: (subjectId: string, claims: string[]) => run(rpc.auth.setClaims(members, subjectId, claims)),
           createApiKey: (key: { name: string; claims?: string[] }) => run(rpc.auth.createApiKey(members, key)),
           /** The tenant's members with email, status and claims; pass `next` as `after` for the next page. */
           members: (page?: { limit?: number; after?: string }) => run(rpc.auth.members(members, page)),

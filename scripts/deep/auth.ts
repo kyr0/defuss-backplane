@@ -51,6 +51,7 @@ export async function authScenario(
         () => auth.removeMember("none"),
         () => auth.setPassword("none", "none"),
         () => auth.setStatus("none", "disabled"),
+        () => auth.setClaims("none", ["member"]),
         () => auth.createApiKey({ name: "none" }),
         () => auth.listApiKeys(),
         () => auth.members(),
@@ -63,6 +64,7 @@ export async function authScenario(
         () => admins.list(),
         () => admins.setAccess("none", { admin: true }),
         () => admins.setPassword("none", "none"),
+        () => admins.setStatus("none", "disabled"),
         () => admins.remove("none"),
       ];
       for (const call of calls) await rejects(call(), "UNAVAILABLE", 503);
@@ -135,6 +137,15 @@ export async function authScenario(
       assert.equal(answer.status, 200);
       token = ((await answer.json()) as { accessToken: string }).accessToken;
     });
+    await step("setClaims replaces the member's claims and ends their sessions; signed in again, they hold the new claims", async () => {
+      assert.deepEqual(await auth.setClaims(member!.subjectId, ["member", "admin"]), { subjectId: member!.subjectId, claims: ["admin", "member"] });
+      await refused(auth.authenticate("Bearer " + token));
+      const answer = await login(password);
+      assert.equal(answer.status, 200);
+      token = ((await answer.json()) as { accessToken: string }).accessToken;
+      assert.deepEqual((await auth.authenticate("Bearer " + token, { anyClaims: ["admin"] })).claims, ["admin", "member"]);
+      await rejects(auth.setClaims(member!.subjectId, "member" as never), "INVALID_ARGUMENT", 400);
+    });
     await step("setPassword replaces the member's password", async () => {
       await auth.setPassword(member!.subjectId, password + " changed");
       assert.equal((await login(password)).status, 401);
@@ -189,6 +200,10 @@ export async function authScenario(
         assert.equal((await account.me()).kind, "root");
         assert.ok((await account.apps()).includes(app));
         assert.deepEqual((await admins.setAccess(person.id, { apps: [app], admin: true })).admin, true);
+        assert.equal((await admins.setStatus(person.id, "disabled")).status, "disabled");
+        assert.equal((await signIn(password)).status, 401);
+        assert.equal((await admins.setStatus(person.id, "active")).status, "active");
+        assert.equal((await signIn(password)).status, 200);
         await admins.setPassword(person.id, password + " admin");
         assert.equal((await signIn(password)).status, 401);
       } finally {

@@ -288,28 +288,6 @@ async function bot() {
   return 0;
 }
 
-/** Gives --email a sign-in to the admin UI with the password on stdin, so it shows in no process list or history. A
- * new email becomes an admin user reaching --apps (comma-separated), or everything without them; a known one keeps
- * its access and gets the new password, which is how a lost password is reset. Exits 1 on any failure. */
-async function admin() {
-  const email = flags.email;
-  const fail = (error: string, fix: string) => (print({ service: name, state: "running", ok: false, error, fix }), 1);
-  if (!email) return fail("EMAIL is required", "make admin EMAIL=<email> [APPS=a,b] < password.txt");
-  const password = readFileSync(0, "utf8").replace(/\r?\n$/, "");
-  if (!password) return fail("The password is read from stdin and was empty", "make admin EMAIL=" + email + " < password.txt");
-  const listed = await callDaemon("admins", "list", []);
-  if ("report" in listed) return (print(listed.report), 1);
-  const known = (listed.value as { id: string; email: string }[]).find((a) => a.email === email);
-  const apps = (flags.apps ?? "").split(",").map((a) => a.trim()).filter(Boolean);
-  const done = known
-    ? await callDaemon("admins", "setPassword", [known.id, password])
-    : await callDaemon("admins", "create", [{ email, password, ...(apps.length ? { apps } : { admin: true }) }]);
-  if ("report" in done) return (print(done.report), 1);
-  const after = known ?? (done.value as object);
-  print({ service: name, state: "running", ok: true, created: !known, ...after });
-  return 0;
-}
-
 /** Prints the running service's Prometheus scrape, the format scrapers and `grep` read, so not JSON. With --key-env
  * the bearer token comes from .env; with --app only that app's lines remain. A failure prints JSON and exits 1. */
 async function metrics() {
@@ -344,7 +322,6 @@ const verbs: Record<string, () => number | Promise<number>> = {
   probe,
   metrics,
   bot,
-  admin,
 };
 if (import.meta.main) {
   const verb = verbs[positionals[0] ?? ""];

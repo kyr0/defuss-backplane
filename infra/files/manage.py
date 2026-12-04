@@ -289,6 +289,13 @@ def main():
     action, *args = sys.argv[1:]
     if action == "smoke":
         return smoke(release_path(args[0]), parent=MOUNT / ".probe")
+    if action == "members":
+        # The console's account command against the running daemon, from the active release; the controller runs it
+        # as the daemon's user with the root key of /etc/backplane/app.env.
+        state = slots()
+        release = release_path(state[state["active"]])
+        os.chdir(release)
+        os.execv(release / "bun", ["bun", "dist/cli.js", "members", *args])
     store_ready()
     if action == "start":
         state = slots()

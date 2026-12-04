@@ -30,6 +30,7 @@ import { adminOrigins, authMasterKey, callbackOrigins, dataRoot, otlpEnabled, se
 import { callbackTokens, startCallbacks } from "../scheduler/callbacks.js";
 import { type Caller, allowApp, caller, demand, holds, mayUseApp, runAs } from "../core/access.js";
 import { ADMIN_AUTH, createAdmins } from "../auth/admins.js";
+import { auditAdmins, auditBots, auditMembers, type TenantLine } from "../auth/audit.js";
 import { openAuth, PROXY_KEY_HEADER } from "../auth/auth.js";
 import { openBots } from "../auth/bots.js";
 import { capture } from "../core/faults.js";
@@ -147,6 +148,14 @@ export async function listen() {
   let structure: Structure | undefined;
   const services = createServices(dataRoot(), meter, ownLog, catalog, log.warn, (scope) => structure?.seed(scope) ?? Promise.resolve());
   const explorer = createExplorer(services.databases, catalog);
+  /** An account change of an app's members, in its tenant's log (auth/audit.ts). */
+  const accountLine: TenantLine = (scope, message, context) =>
+    services
+      .log({ app: scope.app, tenant: scope.tenant }, [{ level: "info", message, context }])
+      .then(
+        () => undefined,
+        (error: unknown) => log.warn(`account log failed app=${JSON.stringify(scope.app)} error="${reason(error)}"`),
+      );
   structure = createStructure({ root: dataRoot(), catalog, explorer: explorer.api, scheduler, log: services.log, warn: log.warn });
   const tenants = structure;
   const collection = (args: unknown[]) => "db:" + (args[0] as { bucket: string }).bucket;
@@ -229,11 +238,11 @@ export async function listen() {
     apps: observeMethods(apps.api, meter("apps")),
     // A tenant with people but no data yet is a tenant too, so the console lists it.
     auth: observeMethods(
-      noted(auth.api, "auth", { addMember: always, createApiKey: always, members: (r: { items: unknown[] }) => r.items.length > 0 }, catalog, log.warn, [], (scope) => tenants.seed(scope)),
+      noted(auditMembers(auth.api, accountLine), "auth", { addMember: always, createApiKey: always, members: (r: { items: unknown[] }) => r.items.length > 0 }, catalog, log.warn, [], (scope) => tenants.seed(scope)),
       meter("auth"),
     ),
-    bots: observeMethods(bots.api, meter("bots")),
-    admins: observeMethods(admins.api, meter("admins")),
+    bots: observeMethods(auditBots(bots.api, log.info), meter("bots")),
+    admins: observeMethods(auditAdmins(admins.api, log.info), meter("admins")),
     account: observeMethods(admins.account, meter("account")),
     callbacks: observeMethods(tokens.api, meter("callbacks")),
     ...(rooms && { webrtc: observeMethods(rooms.api, meter("webrtc")) }),

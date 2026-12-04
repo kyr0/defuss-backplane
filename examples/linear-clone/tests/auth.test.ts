@@ -71,7 +71,7 @@ test("an account without a person, a token of another workspace and a removed me
   const vector = await start("default");
   const backplane = await connectBackplane({ app: "linear-clone", port: daemon.port, apiKey: daemon.apiKey });
   // An account of the tenant that no person links to.
-  await backplane.tenant("default").auth.addMember({ email: "ghost@example.com", password: PASSWORD });
+  const ghostAccount = await backplane.tenant("default").auth.addMember({ email: "ghost@example.com", password: PASSWORD, claims: ["member"] });
   const login = await fetch(vector.url + "/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json", origin: vector.url },
@@ -79,6 +79,9 @@ test("an account without a person, a token of another workspace and a removed me
   });
   const ghost = "Bearer " + ((await login.json()) as { accessToken: string }).accessToken;
   expect(await status((await client(vector, { Authorization: ghost })).Issues.list())).toBe(403);
+  // A member holding neither scope, `member` or `admin`, is no member of the workspace.
+  await backplane.tenant("default").auth.setClaims(ghostAccount.subjectId, []);
+  expect(await status((await client(vector, { Authorization: ghost })).Issues.list())).toBe(401);
   const other = await start("other");
   const { authorization } = await signIn(other, { email: "olaf@example.com", person: "olaf", workspace: "other" });
   expect(await status((await client(other, { Authorization: authorization })).Issues.list())).toBe(200);

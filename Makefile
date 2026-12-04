@@ -78,8 +78,6 @@ metrics: ## the running daemon's Prometheus scrape, with the bot key from .env; 
 bot: ## create the bot user of APP=<name> on the running daemon with the root key from .env; prints its key once as JSON
 	@$(SERVICE) --key-env API_KEY --app "$(APP)" bot
 
-admin: ## give EMAIL=<email> a sign-in to /admin, password on stdin; APPS=a,b limits a new admin to those apps; a known email gets the new password
-	@$(SERVICE) --key-env API_KEY --email "$(EMAIL)" --apps "$(APPS)" admin
 
 results: ## show the last package verification results
 	@cat output/e2e.json

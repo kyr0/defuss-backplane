@@ -227,6 +227,7 @@ const who = await shopApp.tenant("acme").auth.authenticate(request.headers.get("
 | `removeMember(subjectId)` | Ends the person's access to the tenant. Their tokens fail on the next call. |
 | `setPassword(subjectId, password)` | Replaces a member's password. At least 15 characters. Their tokens fail on the next call. |
 | `setStatus(subjectId, "disabled" \| "active")` | Disables the member's account or enables it again; claims and password stay. A disabled account cannot sign in, and its tokens fail on the next call. The status belongs to the account, so it holds in every tenant of the app. |
+| `setClaims(subjectId, claims)` | Replaces the member's claims in this tenant and ends their sessions, as a new password does; they sign in again with the new claims. An app that passes `anyClaims` to `authenticate` refuses a member holding none of them. |
 | `createApiKey({ name, claims? })` | A service account in the tenant with one key, for an agent. The key is returned once. |
 | `listApiKeys()`, `revokeApiKey(id)` | The tenant's agent keys, and ending one. |
 | `members({ limit?, after? })` | A page of the tenant's members as `{ items, next }`, each with `subjectId`, `email`, `status`, `claims` and times; pass `next` as `after` for the following page. A page can hold fewer than `limit` items, because accounts of other tenants are skipped. |
@@ -326,14 +327,18 @@ A **Details** panel sits on the right of every page. Click a row in any table an
 
 The account menu changes your own password, after which the console asks for the new one and returns to the same page. The header switches the theme and the language, English or German. The console is built with defuss-morph JSX on defuss-shadcn's components, one folder per service under `admin/`, and the package ships it built.
 
-The people who sign in are the backplane's admin users. Each holds `admin`, which reaches every app, the bots and the other admin users, or `app:<name>` per app; a person with app claims sees only those apps, and no bots or admin users. Create the first one on the running daemon with the root key from `.env`. The password comes from stdin, so it shows in no process list or shell history:
+The people who sign in are the backplane's admin users. Each holds `admin`, which reaches every app, the bots and the other admin users, or `app:<name>` per app; a person with app claims sees only those apps, and no bots or admin users. Manage them with `bun run members`, the same command and flags as the apps' own (`examples/linear-clone`, defuss-notes). It runs on the daemon with the root key from `.env`, or with `--remote` on the deployment's VM, whose root key stays there. It asks for the password twice without echo, or reads it from a pipe, and hands it over on stdin, so it shows in no process list or shell history:
 
 ```sh
-make admin EMAIL=ops@example.com < password.txt               # reaches everything
-make admin EMAIL=shop@example.com APPS=shop < password.txt    # reaches the shop app only
+bun run members create ops@example.com --scopes admin                     # reaches everything
+bun run members create jane@example.com --scopes app:shop,app:blog        # reaches those apps only
+bun run members update-scopes jane@example.com --scopes app:shop          # replaces what she reaches
+bun run members disable|enable|reset-password jane@example.com
+bun run members list                                                      # email, scopes, status
+bun run members --remote create ops@example.com --scopes admin            # the same on the VM
 ```
 
-Running it again with a known email sets that person's new password and keeps their access, so it also recovers a lost password. Passwords need at least 15 characters. Over RPC, the root key or an admin manages people with these calls:
+Scopes are the claims themselves: `admin`, or `app:<name>` for any app name the backplane accepts, deployed yet or not. A bare app name is refused, since an app may be called `admin`. VERIFIED: `tests/members.test.ts` runs every command through the wrapper and `make e2e` runs the packed `dist/cli.js members` under Node.js and Bun. Disabling ends the person's sessions at once and keeps their scopes and password; enabling needs no new password. Passwords need at least 15 characters. Over RPC, the root key or an admin manages people with these calls:
 
 | Call | What it does |
 | --- | --- |
@@ -341,6 +346,7 @@ Running it again with a known email sets that person's new password and keeps th
 | `admins.list()` | Every admin user with what they reach, never a password. MCP has it as the read-only `admins.list`. |
 | `admins.setAccess(id, { apps?, admin? })` | Replaces what the person reaches. |
 | `admins.setPassword(id, password)` | Replaces the person's password. |
+| `admins.setStatus(id, "disabled" \| "active")` | Disables the person's account, which ends their sessions at once, or enables it again; access and password stay. |
 | `admins.remove(id)` | Ends the person's access. |
 | `account.me()`, `account.apps()` | Who the caller's key or session stands for, and the apps it reaches that the daemon knows of. Any caller may ask. |
 
@@ -403,6 +409,10 @@ The handle is a [defuss-logs](https://github.com/kyr0/defuss-logs) batch writer.
 | `logs.read(request?)` | Returns `{records,nextAfter}` in time order. `from` is inclusive and `before` exclusive. `levels` filters, and `limit` defaults to 100 with a maximum of 1,000. Pass `nextAfter` as `after` for the next page. |
 
 Records of the same millisecond come back in the order of their IDs, not of their writes. The MCP tools `logs.write` and `logs.read` take a scope of `app` and an optional `tenant`. Over MCP the daemon stamps each entry, and timestamps travel as ISO-8601 strings. Reading a record whose arguments hold dates, binary or bigint values needs `resultEncoding: "dson"`. The daemon neither rotates nor expires logs, so a log grows until its directory is deleted.
+
+### Account changes
+
+Every account change that succeeds leaves one INFO line naming who made it: `root`, `bot:<id>` or `user:<id>`. Admin users and bots go to the daemon's own log, the `_backplane` app log, as `account <call> admin=<id> scopes=<scopes> by=<who>`. An app's members and agent keys go to their tenant's log as the message `account <call>` with the subject, the scopes or status, and `by` in its context. Lines name accounts by ID and carry no email, password or key. The line is stored before the call answers. VERIFIED: `tests/audit.test.ts` reads every kind back. Sign-ins and sign-outs are not logged yet.
 
 ### Reserved app names
 

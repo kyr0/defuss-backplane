@@ -167,7 +167,7 @@ test("the admin routes say auth is off without a master key, and bad admin setti
   expect(await fault(start({ BACKPLANE_ADMIN_ORIGINS: "https://a.example/path" }))).toContain("BACKPLANE_ADMIN_ORIGINS must list origins");
 }, 60000);
 
-test("make bot and make admin call the running daemon with the root key; make admin reads the password from stdin", async () => {
+test("make bot calls the running daemon with the root key and says how to switch auth on", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { spawnSync } = await import("node:child_process");
   const { tmpdir } = await import("node:os");
@@ -175,7 +175,6 @@ test("make bot and make admin call the running daemon with the root key; make ad
   const { freePort } = await import("./daemon.js");
   const dir = await mkdtemp(join(tmpdir(), "backplane-admin-"));
   const port = await freePort();
-  const url = "http://127.0.0.1:" + port;
   const env = {
     ...process.env,
     PORT: String(port),
@@ -199,17 +198,6 @@ test("make bot and make admin call the running daemon with the root key; make ad
     expect(verb("start", { run: "exec bun " + cli }).code).toBe(0);
     expect(verb("bot", { app: "shop" })).toMatchObject({ code: 0, out: { ok: true, name: "shop", apps: ["shop"], key: expect.stringMatching(/^dfa_/) } });
     expect(verb("bot", {})).toMatchObject({ code: 1, out: { ok: false, fix: "make bot APP=<app name>" } });
-    const first = verb("admin", { email: "ops@example.test", apps: "" }, PASSWORD + "\n");
-    expect(first).toMatchObject({ code: 0, out: { ok: true, created: true, email: "ops@example.test", admin: true } });
-    expect(JSON.stringify(first.out)).not.toContain(PASSWORD);
-    expect(typeof (await page(url).signIn("ops@example.test"))).toBe("string");
-    // The same command resets a lost password, and keeps the person's access.
-    expect(verb("admin", { email: "ops@example.test", apps: "" }, "a new long passphrase\n")).toMatchObject({ code: 0, out: { created: false, admin: true } });
-    expect(await page(url).signIn("ops@example.test")).toBe(401);
-    expect(typeof (await page(url).signIn("ops@example.test", "a new long passphrase"))).toBe("string");
-    expect(verb("admin", { email: "clerk@example.test", apps: "shop,blog" }, PASSWORD)).toMatchObject({ code: 0, out: { created: true, admin: false } });
-    expect(verb("admin", { email: "x@example.test" }, "")).toMatchObject({ code: 1, out: { ok: false, fix: "make admin EMAIL=x@example.test < password.txt" } });
-    expect(verb("admin", {}, PASSWORD)).toMatchObject({ code: 1, out: { fix: "make admin EMAIL=<email> [APPS=a,b] < password.txt" } });
   } finally {
     verb("stop", {});
     await rm(dir, { recursive: true, force: true });

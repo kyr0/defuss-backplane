@@ -74,8 +74,9 @@ test("the account commands give a person a sign-in from stdin and print an agent
     code: await child.exited,
     out: JSON.parse((await new Response(child.stdout).text()).trim()),
   });
-  const member = await result(admin(["member", "create", "ada@example.com", "ada", "Ada Lovelace"], "correct horse battery staple\n"));
-  expect(member).toMatchObject({ code: 0, out: { ok: true, person: "ada", created: true } });
+  const member = await result(admin(["member", "create", "ada@example.com", "ada", "Ada Lovelace", "--scopes", "member"], "correct horse battery staple\n"));
+  expect(member).toMatchObject({ code: 0, out: { ok: true, person: "ada", scopes: ["member"], created: true } });
+  expect(await result(admin(["member", "update-scopes", "ada@example.com", "--scopes=member,admin"]))).toMatchObject({ code: 0, out: { ok: true, person: "ada", scopes: ["admin", "member"] } });
   const agent = await result(admin(["apikey", "Triage Bot"]));
   expect(agent).toMatchObject({ code: 0, out: { ok: true, person: "agent-triage-bot" } });
   expect(agent.out.key).toStartWith("dfa_");
@@ -87,15 +88,19 @@ test("the account commands give a person a sign-in from stdin and print an agent
   } finally {
     await ws.close();
   }
-  expect(await result(admin(["member", "create", "bob@example.com", "bob"]))).toMatchObject({ code: 1, out: { ok: false, fix: expect.stringContaining("pipe") } });
-  expect(await result(admin(["member", "create", "bob@example.com"], "pw\n"))).toMatchObject({ code: 1, out: { ok: false, error: "PERSON is required" } });
+  expect(await result(admin(["member", "create", "bob@example.com", "bob", "--scopes", "member"]))).toMatchObject({ code: 1, out: { ok: false, fix: expect.stringContaining("pipe") } });
+  expect(await result(admin(["member", "create", "bob@example.com", "--scopes", "member"], "pw\n"))).toMatchObject({ code: 1, out: { ok: false, error: "PERSON is required" } });
+  // Scopes are required, and only member and admin; no other command takes them.
+  expect(await result(admin(["member", "create", "bob@example.com", "bob"], "pw\n"))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("--scopes is required") } });
+  expect(await result(admin(["member", "update-scopes", "ada@example.com", "--scopes", "owner"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("member or admin") } });
+  expect(await result(admin(["member", "disable", "ada@example.com", "--scopes", "member"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("usage") } });
   expect(await result(admin(["member", "disable"]))).toMatchObject({ code: 1, out: { ok: false, error: "EMAIL is required" } });
   expect(await result(admin(["member", "remove", "ada@example.com"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("usage") } });
   expect(await result(admin(["member", "enable", "nobody@example.com"]))).toMatchObject({ code: 1, out: { ok: false, error: expect.stringContaining("No member") } });
   expect(await result(admin(["nothing"]))).toMatchObject({ code: 1, out: { ok: false } });
 });
 
-test("bun run members creates, lists, disables, enables and resets a member, the password from a pipe", async () => {
+test("bun run members creates with scopes, updates them, lists, disables, enables and resets a member, the password from a pipe", async () => {
   // The project directory as cwd, as an operator runs it; the environment names the test daemon and workspace.
   const members = async (args: string[], stdin = "") => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/members.ts"), ...args], {
@@ -108,13 +113,15 @@ test("bun run members creates, lists, disables, enables and resets a member, the
     return { code, out: out.trim() ? JSON.parse(out) : null, err };
   };
   const status = async () => (await members(["list"])).out.members.find((m: { email: string }) => m.email === "lin@example.com");
-  expect(await members(["create", "lin@example.com", "lin", "Lin"], "first passphrase\n")).toMatchObject({ code: 0, out: { ok: true, person: "lin", created: true } });
-  expect(await status()).toMatchObject({ person: "lin", status: "active" });
+  expect(await members(["create", "lin@example.com", "lin", "Lin", "--scopes", "member"], "first passphrase\n")).toMatchObject({ code: 0, out: { ok: true, person: "lin", created: true } });
+  expect(await status()).toMatchObject({ person: "lin", scopes: ["member"], status: "active" });
+  expect(await members(["update-scopes", "lin@example.com", "--scopes", "admin"])).toMatchObject({ code: 0, out: { ok: true, scopes: ["admin"] } });
   expect(await members(["disable", "lin@example.com"])).toMatchObject({ code: 0, out: { ok: true, status: "disabled" } });
   expect(await status()).toMatchObject({ status: "disabled" });
   expect(await members(["enable", "lin@example.com"])).toMatchObject({ code: 0, out: { ok: true, status: "active" } });
   expect(await members(["reset-password", "lin@example.com"], "second passphrase\n")).toMatchObject({ code: 0, out: { ok: true, changed: true } });
-  // Refused before any command runs: an unknown command, a missing argument and an empty password.
+  // Refused before any command runs: no --scopes, an unknown command, a missing argument and an empty password.
+  expect(await members(["create", "x@example.com", "x"], "first passphrase\n")).toMatchObject({ code: 1, out: null, err: expect.stringContaining("--scopes is required") });
   for (const args of [["remove", "lin@example.com"], ["disable"], []]) expect(await members(args)).toMatchObject({ code: 1, out: null, err: expect.stringContaining("usage: bun run members") });
   expect(await members(["reset-password", "lin@example.com"], "\n")).toMatchObject({ code: 1, err: expect.stringContaining("empty") });
 });

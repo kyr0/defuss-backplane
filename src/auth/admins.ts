@@ -118,6 +118,13 @@ export function createAdmins(
         await auth.setPassword(id, password);
         return { changed: true };
       },
+      /** Disables the person's account or enables it again; access and password stay. Why not `remove`: enabling
+       * again then needs no new password, as for an app's members, and the account keeps its history. */
+      async setStatus(id: string, status: "active" | "disabled"): Promise<Admin> {
+        if (status !== "active" && status !== "disabled") throw new TypeError('status must be "active" or "disabled"');
+        const { claims } = await person(id);
+        return described(await auth.updateUser(id, { status }), claims);
+      },
       /** Ends the person's access, so they can no longer sign in or use a session. Why not delete the account:
        * VERIFIED from defuss-auth 0.2.0, a deleted account keeps its email for good, so the person could never be
        * added again; an account without access can. */

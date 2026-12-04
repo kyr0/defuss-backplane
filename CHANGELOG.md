@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Added `bun run members [--remote] create|update-scopes|disable|enable|reset-password|list` for the console's people, with `--scopes admin` or `app:<name>`; the package runs it as `defuss-backplane members …` (`dist/cli.js`), and `infra/deploy members …` runs it on the VM with the root key there. `make admin` is gone: use `bun run members create <email> --scopes admin`. Added `admins.setStatus(id, status)` to disable and enable a person, `auth.setClaims(subjectId, claims)` to replace a member's claims, and one log line per account change naming who made it.
+
 Added WebRTC signaling rooms per tenant, on by default: room protocol v1 of defuss-webrtc over HTTP through an app's proxy (`shopApp.webrtc.proxy({ tenant, path?, serverPassword? })`), the RPC namespace `webrtc` (`acme.webrtc.rooms`, `create`, `join`, `state`, `inspect`, `offer`, `answer`, `leave`), and the read-only MCP tools `webrtc.rooms` and `webrtc.inspect`. Rooms live in memory. `BACKPLANE_WEBRTC=0` switches the service off, with no namespace, tool or route. The daemon's `/apps` plugin is now named `hosted`, as it carries sign-in and signaling: `serve` diagnostics and the `endpoint` label of `http_server_request_duration` say `hosted` where they said `auth`.
 
 Added the Hetzner deployment in `infra/`: `make deploy` provisions one VM and releases this checkout to it, with the data on encrypted object storage, and `deploy-rollback`, `deploy-rotate-key`, `deploy-tunnel`, `deploy-backup`, `deploy-ssh`, `deploy-acme-check` and `deploy-check` operate it. Public apps get HTTPS for each of their hostnames ([infra/DOMAINS.md](infra/DOMAINS.md)). Deployment state lives in `.deployment/`, which git ignores.

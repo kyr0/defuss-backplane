@@ -23,6 +23,18 @@ import { type Cycle, type CycleStats, cycleStats } from "../core/stats.ts";
 import { createLog } from "./log.ts";
 
 export const APP = "linear-clone";
+/** What a member may do: `member` uses the workspace; `admin` also manages its members. The same words as in
+ * defuss-notes, and beside the backplane console's own scopes (`admin`, `app:<name>`), so `bun run members --scopes`
+ * means one thing everywhere. Every call needs one of them (`members.authenticate`). */
+export const SCOPES = ["member", "admin"] as const;
+/** `--scopes` as claims: required, each one of SCOPES. */
+export function scopesFrom(text: string | undefined): string[] {
+  const items = [...new Set((text ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
+  if (!items.length) throw new TypeError("--scopes is required: member or admin, comma-separated");
+  for (const item of items)
+    if (!(SCOPES as readonly string[]).includes(item)) throw new TypeError(`Unknown scope ${JSON.stringify(item)}: use member or admin`);
+  return items;
+}
 /** VERIFIED: the backplane README says a query returns at most 1,000 rows. */
 const PAGE = 1000;
 const STATS_TTL_MS = 5 * 60_000;
@@ -215,22 +227,36 @@ export async function openWorkspace(options: {
       configure: client.auth.configure,
       /** The defuss-serve plugin that forwards the browser's /auth/* to the backplane. */
       proxy: client.auth.proxy,
-      authenticate: (authorization: string) => tenant.auth.authenticate(authorization),
+      /** Who sent a request; fails unless the credential is live in this tenant and holds `member` or `admin`. */
+      authenticate: (authorization: string) => tenant.auth.authenticate(authorization, { anyClaims: [...SCOPES] }),
       verifyCallback: client.callbacks.verify,
       async personOf(subject: string) {
         return (await people.query({ filters: where("subject", subject), limit: 1 })).rows[0] ?? null;
       },
-      /** Gives a person a sign-in: the account is created when the email is new; the password applies to a new
-       * account only. */
-      async add(input: { email: string; password: string; person: string; name?: string }) {
-        const member = await tenant.auth.addMember({ email: input.email, password: input.password });
+      /** Gives a person a sign-in with `scopes` (SCOPES): the account is created when the email is new; the password
+       * applies to a new account only. */
+      async add(input: { email: string; password: string; person: string; name?: string; scopes: string[] }) {
+        const member = await tenant.auth.addMember({ email: input.email, password: input.password, claims: input.scopes });
         await link(input.person, member.subjectId, input.name ?? input.person);
-        return { person: input.person, subjectId: member.subjectId, created: member.created };
+        return { person: input.person, subjectId: member.subjectId, scopes: member.claims, created: member.created };
       },
-      /** The members with their status and the person each acts as. */
+      /** Replaces a member's scopes. It ends their sessions, as a new password does, so they sign in again with the new
+       * scopes. */
+      async setScopes(email: string, scopes: string[]) {
+        const member = await account(email);
+        const { claims } = await tenant.auth.setClaims(member.subjectId, scopes);
+        return { email: member.email, person: member.person, scopes: claims };
+      },
+      /** The members with their scopes, status and the person each acts as. */
       async list() {
         const persons = new Map((await all(people)).map((p) => [p.subject, p.id]));
-        return (await accounts()).map((m) => ({ email: m.email, person: persons.get(m.subjectId) ?? null, status: m.status, subjectId: m.subjectId }));
+        return (await accounts()).map((m) => ({
+          email: m.email,
+          person: persons.get(m.subjectId) ?? null,
+          scopes: m.claims,
+          status: m.status,
+          subjectId: m.subjectId,
+        }));
       },
       /** Disables a member's account, which signs them out everywhere at once, or enables it again. */
       async setStatus(email: string, status: "active" | "disabled") {
@@ -244,11 +270,11 @@ export async function openWorkspace(options: {
         await tenant.auth.setPassword(member.subjectId, password);
         return { email: member.email, person: member.person, changed: true };
       },
-      /** An agent's API key, acting as a person of its own (`agent-<name>` unless `person` is given). The key is
-       * returned once. */
+      /** An agent's API key with the scope `member`, acting as a person of its own (`agent-<name>` unless `person` is
+       * given). The key is returned once. */
       async addAgent(input: { name: string; person?: string }) {
         const person = input.person ?? "agent-" + input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-        const key = await tenant.auth.createApiKey({ name: input.name });
+        const key = await tenant.auth.createApiKey({ name: input.name, claims: ["member"] });
         await link(person, key.subjectId, input.name);
         return { person, id: key.id, key: key.key, expiresAt: key.expiresAt };
       },

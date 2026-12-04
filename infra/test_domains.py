@@ -9,7 +9,7 @@ import shlex
 import unittest
 
 from apps import build_app, load_apps
-from controller import admin_command, cidrs
+from controller import admin_command, cidrs, members_command
 from files import appctl, public
 
 
@@ -120,6 +120,14 @@ class Admin(unittest.TestCase):
         for bad in ("../etc", "a b", "Linear", "", "-x"):
             with self.assertRaises(ValueError):
                 admin_command(bad, ["member", "list"])
+
+class Members(unittest.TestCase):
+    def test_every_word_reaches_the_vm_as_typed_as_the_daemons_user_with_its_key(self):
+        args = ["create", "o'brien@example.org", "--scopes", "app:notes,app:x; rm -rf / $(id)"]
+        words = shlex.split(members_command(args))
+        self.assertEqual(words[-6:], ["/usr/local/sbin/backplane-manage", "members", *args])
+        for setting in ("User=backplane", "EnvironmentFile=/etc/backplane/app.env", "Environment=PORT=43127"):
+            self.assertIn(setting, words)
 
 if __name__ == "__main__":
     unittest.main()

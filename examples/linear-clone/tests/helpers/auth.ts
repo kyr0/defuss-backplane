@@ -5,8 +5,8 @@ import type { Server } from "../../src/server/server.ts";
 
 export const PASSWORD = "correct horse battery staple";
 
-export async function signIn(server: Server, input: { email: string; person: string; workspace?: string; name?: string }) {
-  await server.ws.members.add({ email: input.email, password: PASSWORD, person: input.person, name: input.name });
+export async function signIn(server: Server, input: { email: string; person: string; workspace?: string; name?: string; scopes?: string[] }) {
+  await server.ws.members.add({ email: input.email, password: PASSWORD, person: input.person, name: input.name, scopes: input.scopes ?? ["member"] });
   const origin = server.url;
   const answer = await fetch(server.url + "/auth/login", {
     method: "POST",

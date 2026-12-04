@@ -306,6 +306,16 @@ export async function openAuth(root: string, masterKey: Uint8Array | undefined, 
         const user = await (await member(scope, subjectId)).updateUser(subjectId, { status });
         return { subjectId, status: user.status };
       },
+      /** Replaces a member's claims in the tenant; `addMember` sets them for a new member. VERIFIED (tests/audit.test.ts):
+       * the member's tokens fail afterwards, even when claims were added, so they sign in again. Why a call of its own
+       * instead of `addMember` again: that one also makes a member of a person who is none, where a change of claims
+       * must name someone who already is. */
+      async setClaims(scope: TenantScope, subjectId: string, claims: string[]) {
+        const list = strings(claims, "claims");
+        if (!list) throw new TypeError("claims must be an array of strings");
+        const auth = await member(scope, subjectId);
+        return { subjectId, claims: await auth.setClaims(subjectId, tenantId(scope), list) };
+      },
       /** A service account in the tenant with one key, for an agent; the key is returned once. */
       async createApiKey(scope: TenantScope, input: { name: string; claims?: string[] }): Promise<NewApiKey> {
         const auth = authority(scope);

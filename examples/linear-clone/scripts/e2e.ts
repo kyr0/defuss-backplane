@@ -320,7 +320,7 @@ async function run() {
     const appEnv = { BACKPLANE_PORT: String(backplanePort), BACKPLANE_API_KEY: botKey, TIME_ZONE: "UTC" };
     children.push(await launch(["bun", "dist/server.js"], app, { ...appEnv, PORT: String(port) }, / INFO listening /));
     const members = (args: string[], input = "") => admin(root, appEnv, args, input, "scripts/members.ts");
-    const member = members(["create", EMAIL, "aron"], PASSWORD + "\n");
+    const member = members(["create", EMAIL, "aron", "--scopes", "member"], PASSWORD + "\n");
     log("member", { person: "aron", created: String((member as { created?: boolean }).created) });
     const base = "http://127.0.0.1:" + port + "/";
     log("services ready", { url: base });
@@ -377,11 +377,12 @@ async function run() {
         body: JSON.stringify({ email: EMAIL, password, tenantId: "default" }),
       }).then((r) => r.status);
     const listed = () => {
-      const found = (members(["list"]) as unknown as { members: { email: string; person: string; status: string }[] }).members.find((m) => m.email === EMAIL);
-      return found && { email: found.email, person: found.person, status: found.status };
+      const found = (members(["list"]) as unknown as { members: { email: string; person: string; scopes: string[]; status: string }[] }).members.find((m) => m.email === EMAIL);
+      return found && { email: found.email, person: found.person, scopes: found.scopes, status: found.status };
     };
     const memberSteps: [string, () => Promise<unknown>, unknown][] = [
-      ["members list names the member with person and status", async () => listed(), { email: EMAIL, person: "aron", status: "active" }],
+      ["members list names the member with person, scopes and status", async () => listed(), { email: EMAIL, person: "aron", scopes: ["member"], status: "active" }],
+      ["members update-scopes: admin too, and the member still signs in", async () => (members(["update-scopes", EMAIL, "--scopes", "member,admin"]), [listed()?.scopes, await signIn(PASSWORD)]), [["admin", "member"], 200]],
       ["members disable: the member cannot sign in", async () => (members(["disable", EMAIL]), [listed()?.status, await signIn(PASSWORD)]), ["disabled", 401]],
       ["members enable: the member signs in again", async () => (members(["enable", EMAIL]), await signIn(PASSWORD)), 200],
       ["members reset-password: the new password signs in, the old one no longer", async () => (members(["reset-password", EMAIL], PASSWORD + " anew\n"), [await signIn(PASSWORD), await signIn(PASSWORD + " anew")]), [401, 200]],
