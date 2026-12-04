@@ -35,6 +35,7 @@
     "lint": "oxlint --deny-warnings src tests scripts admin && tsc --noEmit && tsc -p tests && tsc -p scripts && tsc -p admin",
     "test": "bun test ./tests",
     "start": "node dist/cli.js",
+    "members": "bun scripts/members.ts",
     "prepublishOnly": "make verify"
   },
   "dependencies": {

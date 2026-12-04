@@ -338,6 +338,8 @@ bun run members list                                                      # emai
 bun run members --remote create ops@example.com --scopes admin            # the same on the VM
 ```
 
+On the Hetzner deployment the console is reached through SSH: `make deploy-tunnel` forwards `127.0.0.1:43127` to the VM's daemon, then open `http://127.0.0.1:43127/admin` and sign in with an account from `bun run members --remote create`. Stop a local daemon first (`make stop`), since the forward needs that port and the console accepts its origin only. VERIFIED (2026-12-04): through the forward, with the Host and Origin a browser on that port sends, the console answered 200, an `app:` account signed in and reached only its apps, and it was refused once disabled.
+
 Scopes are the claims themselves: `admin`, or `app:<name>` for any app name the backplane accepts, deployed yet or not. A bare app name is refused, since an app may be called `admin`. VERIFIED: `tests/members.test.ts` runs every command through the wrapper and `make e2e` runs the packed `dist/cli.js members` under Node.js and Bun. Disabling ends the person's sessions at once and keeps their scopes and password; enabling needs no new password. Passwords need at least 15 characters. Over RPC, the root key or an admin manages people with these calls:
 
 | Call | What it does |

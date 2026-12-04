@@ -17,8 +17,18 @@ async function run(script: string, args: string[], stdin = "") {
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out: out.trim() ? JSON.parse(out.trim()) : null, err };
 }
-/** The operator's command: the wrapper, which runs the account command of src/cli.ts. */
-const members = (args: string[], stdin = "") => run("scripts/members.ts", args, stdin);
+/** The operator's command exactly as typed: `bun run members …` in the checkout, through package.json's script. */
+async function members(args: string[], stdin = "") {
+  const child = Bun.spawn([process.execPath, "run", "--silent", "members", ...args], {
+    cwd: root,
+    env: { PATH: process.env.PATH ?? "", PORT: process.env.PORT!, API_KEY: process.env.API_KEY! },
+    stdin: new Blob([stdin]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, out: out.trim() ? JSON.parse(out.trim()) : null, err };
+}
 const byEmail = (a: { email: string }, b: { email: string }) => a.email.localeCompare(b.email);
 
 test("bun run members manages the console's people with scopes: create, update-scopes, disable, enable, reset-password, list", async () => {
@@ -63,6 +73,8 @@ test("bun run members manages the console's people with scopes: create, update-s
     expect((await members(["list"])).out.members.find((m: { email: string }) => m.email === "jane@example.test").scopes).toEqual(["app:notes"]);
     // The wrapper refuses before it asks for a password: no --scopes, an unknown command, an empty password.
     expect(await members(["create", "x@example.test"], PASSWORD)).toMatchObject({ code: 1, out: null, err: expect.stringContaining("--scopes is required") });
+    expect(await members(["reset-password", "jane@example.test", "--scopes", "admin"], "a third long passphrase\n")).toMatchObject({ code: 1, out: null, err: expect.stringContaining("--scopes is only for create and update-scopes") });
+    expect(await signIn("jane@example.test", "another long passphrase")).toBe(200);
     for (const args of [["remove", "jane@example.test"], ["disable"], []])
       expect(await members(args)).toMatchObject({ code: 1, out: null, err: expect.stringContaining("usage: bun run members") });
     expect(await members(["reset-password", "jane@example.test"], "\n")).toMatchObject({ code: 1, err: expect.stringContaining("empty") });

@@ -122,6 +122,7 @@ test("bun run members creates with scopes, updates them, lists, disables, enable
   expect(await members(["reset-password", "lin@example.com"], "second passphrase\n")).toMatchObject({ code: 0, out: { ok: true, changed: true } });
   // Refused before any command runs: no --scopes, an unknown command, a missing argument and an empty password.
   expect(await members(["create", "x@example.com", "x"], "first passphrase\n")).toMatchObject({ code: 1, out: null, err: expect.stringContaining("--scopes is required") });
+  expect(await members(["reset-password", "lin@example.com", "--scopes", "admin"], "third passphrase\n")).toMatchObject({ code: 1, out: null, err: expect.stringContaining("--scopes is only for create and update-scopes") });
   for (const args of [["remove", "lin@example.com"], ["disable"], []]) expect(await members(args)).toMatchObject({ code: 1, out: null, err: expect.stringContaining("usage: bun run members") });
   expect(await members(["reset-password", "lin@example.com"], "\n")).toMatchObject({ code: 1, err: expect.stringContaining("empty") });
 });

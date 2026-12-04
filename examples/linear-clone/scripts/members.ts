@@ -77,7 +77,9 @@ const [command = "", ...args] = remote ? argv.slice(1) : argv;
 const spec = COMMANDS[command] ?? die(USAGE);
 const positionals = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--scopes");
 if (positionals.length < spec.args) die(USAGE);
-if (spec.scopes && !args.some((a) => a === "--scopes" || a.startsWith("--scopes="))) die("--scopes is required.\n" + USAGE);
+const scoped = args.some((a) => a === "--scopes" || a.startsWith("--scopes="));
+if (spec.scopes && !scoped) die("--scopes is required.\n" + USAGE);
+if (!spec.scopes && scoped) die("--scopes is only for create and update-scopes.\n" + USAGE);
 if (remote && !existsSync(deploy)) die("--remote needs the defuss-backplane checkout around this app, with infra/deploy and .deployment/");
 const input = spec.password ? (await password()) || die("The password is empty; nothing changed.") : "";
 const child = Bun.spawn(
