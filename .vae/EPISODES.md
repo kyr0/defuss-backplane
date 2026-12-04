@@ -121,3 +121,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-03T12:10:54Z s=ade869d8 FINDING package.json:scripts.prepublishOnly learn=none: a release-process choice, consistent with the sibling package
 2026-12-03T19:04:16Z s=ade869d8 FINDING infra/DOMAINS.md:42,84,122 learn=none: a page fact; no rule kind can tell a stale description from a current one
 2026-12-04T12:16:39Z s=ade869d8 FINDING infra/DOMAINS.md:44 (Give a person access) learn=none: a page fact about another program's grammar; no rule kind ties a shell line in a page to admin.ts's parser
+2026-12-04T17:13:35Z s=ade869d8 FINDING scripts/e2e-admin-start.ts:make learn=none: the next CI run is the proof; no GNU Make 4 is installed here to reproduce it

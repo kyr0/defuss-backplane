@@ -43,8 +43,10 @@ const env = {
   BROWSER: opener,
   MAKEFLAGS: "",
 };
+// --no-print-directory: GNU Make 4, as on CI, prints "make[1]: Leaving directory …" after a -C run, which became the
+// last line `json` read; macOS's GNU Make 3.81 prints none, so the e2e passed here and failed there.
 const make = (verb: string, ...vars: string[]) =>
-  execFileSync("make", ["-C", "admin", verb, "NAME=" + NAME, ...vars], { env, encoding: "utf8", timeout: 300000 });
+  execFileSync("make", ["--no-print-directory", "-C", "admin", verb, "NAME=" + NAME, ...vars], { env, encoding: "utf8", timeout: 300000 });
 const json = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Record<string, unknown>;
 const consoleUrl = `http://127.0.0.1:${port}/admin/`;
 const report: Record<string, unknown> = { port, url: consoleUrl };
