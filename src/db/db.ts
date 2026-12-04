@@ -9,7 +9,9 @@ import type {
   Document,
   FindRequest,
   PrimaryKey,
+  SearchIndexDefinition,
 } from "defuss-db";
+import { BackplaneError } from "../core/errors.js";
 import { HandlePool } from "../core/pool.js";
 import { address, checkedId, record, type Scope } from "../core/scope.js";
 import { containsStore, directory } from "../core/storage.js";
@@ -28,6 +30,53 @@ export type Query = Pick<
   FindRequest,
   "filters" | "sorters" | "offset" | "limit"
 > & { projection?: string[] };
+/** A search: words, or `{ text, vector?, language? }`. A vector or hybrid index needs `vector`; `language`, a BCP 47 tag
+ * such as `de`, weighs the fields of that language higher. */
+export type SearchQuery = string | { text: string; vector?: number[]; language?: string };
+/** `lexical` tunes the word match: `prefix` also matches the last word's beginning, `fuzzy` allows 1 or 2 edits (true:
+ * by word length), `operator` "all" needs every word. */
+export type SearchRequest = Pick<Query, "filters" | "offset" | "limit" | "projection"> & {
+  lexical?: { prefix?: boolean; fuzzy?: boolean | 0 | 1 | 2; operator?: "any" | "all" };
+};
+/** One ranked hit; `signals` name the sources that found it, each with its own score and rank (lexical and, in a
+ * hybrid index, vector). */
+export type SearchHit = { id: PrimaryKey; score: number; rank: number; signals: Record<string, { score?: number; rank?: number }>; document: Partial<Row> };
+
+function lexicalOptions(value: unknown) {
+  if (value === undefined) return undefined;
+  record(value, "lexical");
+  const { prefix, fuzzy, operator, ...rest } = value as NonNullable<SearchRequest["lexical"]>;
+  if (Object.keys(rest).length) throw new TypeError("lexical takes prefix, fuzzy and operator");
+  if (prefix !== undefined && typeof prefix !== "boolean") throw new TypeError("lexical.prefix must be a boolean");
+  if (fuzzy !== undefined && typeof fuzzy !== "boolean" && fuzzy !== 0 && fuzzy !== 1 && fuzzy !== 2)
+    throw new TypeError("lexical.fuzzy must be a boolean, 0, 1 or 2");
+  if (operator !== undefined && operator !== "any" && operator !== "all") throw new TypeError('lexical.operator must be "any" or "all"');
+  return { ...(prefix === undefined ? {} : { prefix }), ...(fuzzy === undefined ? {} : { fuzzy }), ...(operator === undefined ? {} : { operator }) };
+}
+export type { SearchIndexDefinition };
+
+/** `row` with only the `projection` fields it has; the whole row without a projection. */
+function project(row: Row, projection: string[] | undefined) {
+  return projection ? Object.fromEntries(projection.filter((k) => Object.hasOwn(row, k)).map((k) => [k, row[k]])) : row;
+}
+/** The checks a query and a search share: a page of 0 to 1,000, filters as an array, projection as field names. */
+function paging(limit: unknown, offset: unknown, filters: unknown, projection: unknown) {
+  if (!Number.isSafeInteger(limit) || (limit as number) < 0 || (limit as number) > 1000 || !Number.isSafeInteger(offset) || (offset as number) < 0)
+    throw new TypeError("Query requires limit 0..1000 and a nonnegative offset");
+  if (projection !== undefined && (!Array.isArray(projection) || !projection.every((k) => typeof k === "string")))
+    throw new TypeError("projection must be an array of field names");
+  if (filters !== undefined && !Array.isArray(filters)) throw new TypeError("filters must be an array");
+}
+/** defuss-db reports both an unknown search index and another definition under a taken name as SCHEMA_MISMATCH;
+ * the call tells which one it was, so the caller gets NOT_FOUND or ALREADY_EXISTS. */
+async function searching<R>(work: () => Promise<R>, mismatch: "NOT_FOUND" | "ALREADY_EXISTS") {
+  try {
+    return await work();
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "SCHEMA_MISMATCH") throw new BackplaneError(mismatch, (error as Error).message);
+    throw error;
+  }
+}
 /** A Mongo-style read: `filter`, `sort` and `projection` as documents or their shell / Extended JSON text, as
  * defuss-db/mongo reads them. */
 export type MongoFind = { filter?: MongoDocument; sort?: MongoDocument; projection?: MongoDocument; skip?: number; limit?: number };
@@ -223,43 +272,74 @@ export function createDb(root: string) {
         )
       )
         throw new TypeError("Unsupported query field");
-      if (
-        !Number.isSafeInteger(limit) ||
-        limit < 0 ||
-        limit > 1000 ||
-        !Number.isSafeInteger(offset) ||
-        offset < 0
-      )
-        throw new TypeError(
-          "Query requires limit 0..1000 and a nonnegative offset",
-        );
-      if (
-        projection !== undefined &&
-        (!Array.isArray(projection) ||
-          !projection.every((k) => typeof k === "string"))
-      )
-        throw new TypeError("projection must be an array of field names");
-      if (
-        (filters !== undefined && !Array.isArray(filters)) ||
-        (sorters !== undefined && !Array.isArray(sorters))
-      )
-        throw new TypeError("filters and sorters must be arrays");
+      paging(limit, offset, filters, projection);
+      if (sorters !== undefined && !Array.isArray(sorters)) throw new TypeError("sorters must be an array");
       const rows = await collection(
         scope,
         (store, name) =>
           store.collection<Row>(name).find({ filters, sorters, offset, limit }),
         () => [],
       );
+      return { rows: projection ? rows.map((row) => project(row, projection)) : rows };
+    },
+  };
+  /** VERIFIED: tests/db-search.test.ts. Full-text, vector and hybrid search over a bucket with defuss-db's own search
+   * indexes: an index persists with the documents and follows every write in the same transaction, so an app keeps no
+   * second store to bring in step. The app supplies the vectors. VERIFIED by probe (defuss-db 3.3.0): a hybrid index
+   * answers only queries with a vector, so keyword search before an app has embeddings needs a lexical index. */
+  const searchApi = {
+    /** The bucket's search index definitions; an absent bucket has none. */
+    searchIndexes: (scope: Scope) =>
+      collection(scope, (store, name) => store.collection<Row>(name).searchIndexes(), () => [] as SearchIndexDefinition[]),
+    /** Creates an index; the same definition again changes nothing, another one under a taken name is ALREADY_EXISTS. */
+    async createSearchIndex(scope: Scope, definition: SearchIndexDefinition) {
+      record(definition, "definition");
+      await collection(scope, (store, name) =>
+        searching(() => store.collection<Row>(name).createSearchIndex(definition), "ALREADY_EXISTS"),
+      );
+      return { name: definition.name, kind: definition.kind };
+    },
+    async dropSearchIndex(scope: Scope, index: string) {
+      if (typeof index !== "string") throw new TypeError("index must be a string");
+      return { dropped: await collection(scope, (store, name) => store.collection<Row>(name).dropSearchIndex(index), () => false) };
+    },
+    /** The ranked hits of `query` in `index`, with each document or its `projection`; `filters` restrict the documents
+     * before ranking. An unknown index is NOT_FOUND. */
+    async search(scope: Scope, index: string, query: SearchQuery, request: SearchRequest = {}) {
+      if (typeof index !== "string") throw new TypeError("index must be a string");
+      if (typeof query !== "string") record(query, "query");
+      record(request, "request");
+      if (Object.keys(request).some((k) => !["filters", "offset", "limit", "projection", "lexical"].includes(k)))
+        throw new TypeError("Unsupported search field");
+      const { filters, offset = 0, limit = 10, projection } = request;
+      paging(limit, offset, filters, projection);
+      const lexical = lexicalOptions(request.lexical);
+      const result = await collection(
+        scope,
+        (store, name) =>
+          searching(
+            () =>
+              store
+                .collection<Row>(name)
+                .search(index, query, { limit, offset, ...(filters ? { filter: { filters } } : {}), ...(lexical ? { lexical } : {}) }),
+            "NOT_FOUND",
+          ),
+        () => {
+          throw new BackplaneError("NOT_FOUND", `Search index ${index} does not exist.`);
+        },
+      );
       return {
-        rows: projection
-          ? rows.map((row) =>
-              Object.fromEntries(
-                projection
-                  .filter((k) => Object.hasOwn(row, k))
-                  .map((k) => [k, row[k]]),
-              ),
-            )
-          : rows,
+        kind: result.kind,
+        candidates: result.totalCandidates,
+        hits: result.hits.map(
+          (h): SearchHit => ({
+            id: h.id,
+            score: h.score,
+            rank: h.rank,
+            signals: (h.hybrid?.signals as SearchHit["signals"] | undefined) ?? (h.lexical ? { lexical: { score: h.lexical.score, rank: h.lexical.rank } } : {}),
+            document: project(h.document, projection),
+          }),
+        ),
       };
     },
   };
@@ -329,6 +409,6 @@ export function createDb(root: string) {
     const { tenant } = address(root, { ...scope, bucket: "x" });
     return stores.use(join(tenant, "db", "main"), work, absent);
   }
-  return { api: { ...api, find, count, schema }, database, handles: () => stores.stats(),
+  return { api: { ...api, ...searchApi, find, count, schema }, database, handles: () => stores.stats(),
     exclusive: <R>(prefix: string, work: () => Promise<R>) => stores.exclusive(prefix, work), close: () => stores.close() };
 }

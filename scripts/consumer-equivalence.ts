@@ -108,6 +108,13 @@ try {
   await read("db.find", { request: mongo }, () => db.find(mongo), { dson: true });
   await read("db.count", { request: { filter: mongo.filter } }, () => db.count({ filter: mongo.filter }));
   await read("db.schema", { request: { sample: 10 } }, () => db.schema({ sample: 10 }));
+  // Search: both create the same index, the second changing nothing; both rank alike; the second drop finds none.
+  const words = { name: "words", kind: "lexical", text: { fields: { title: { path: "title" } } } } as const;
+  await write("db.createSearchIndex", { definition: words }, () => db.createSearchIndex(words));
+  await write("db.update", { id: "m", patch: { title: "Twin roadmap" } }, () => db.update("r", { title: "Twin roadmap" }));
+  await read("db.searchIndexes", {}, () => db.searchIndexes());
+  await read("db.search", { index: "words", query: "roadmap", request: { projection: ["title"] } }, () => db.search("words", "roadmap", { projection: ["title"] }));
+  await write("db.dropSearchIndex", { index: "words" }, () => db.dropSearchIndex("words"), { expect: [{ dropped: true }, { dropped: false }] });
   const all = { sorters: [{ field: "id", direction: "asc" }] } as const;
   await read("db.query", { request: all }, () => db.query(all));
   await write("db.delete", { id: "m" }, () => db.delete("r"));

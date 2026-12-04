@@ -136,6 +136,8 @@ const READS = new Set([
   "schema",
   "rooms",
   "inspect",
+  "search",
+  "searchIndexes",
 ]);
 export const isReadMethod = (method: string) => READS.has(method);
 
@@ -265,6 +267,7 @@ export function makeTools(rpc: Pick<RpcServer, "fetch">, options: { webrtc?: boo
             "db.update",
             "db.replace",
             "db.delete",
+            "db.dropSearchIndex",
             "vfs.put",
             "vfs.delete",
             "scheduler.update",
@@ -391,6 +394,52 @@ export function makeTools(rpc: Pick<RpcServer, "fetch">, options: { webrtc?: boo
     "db.query",
     "Filter, sort, page and project documents in one collection.",
     { request: query },
+    ["request"],
+  );
+  tool("db.searchIndexes", "List a bucket's full-text, vector and hybrid search indexes. An absent bucket has none.", {});
+  tool(
+    "db.createSearchIndex",
+    "Create a search index over a bucket, as defuss-db defines one: kind lexical with text.fields, vector with vector.path and vector.dimensions, or hybrid with both. The same definition again changes nothing; another one under a taken name fails.",
+    { definition: { type: "object", properties: { name: text, kind: { type: "string", enum: ["lexical", "vector", "hybrid"] } }, required: ["name", "kind"] } },
+  );
+  tool("db.dropSearchIndex", "Remove a search index. The documents stay.", { index: text });
+  tool(
+    "db.search",
+    "Rank a bucket's documents with one of its search indexes, by words, by meaning or both. A vector or hybrid index needs query.vector. filters restrict the documents before ranking; projection picks the fields of each hit's document; lexical.prefix matches the last word's beginning, lexical.fuzzy allows misspellings. Each hit's signals give the score of every source that found it.",
+    {
+      index: text,
+      query: {
+        anyOf: [
+          { type: "string" },
+          {
+            type: "object",
+            properties: { text: { type: "string" }, vector: { type: "array", items: { type: "number" } }, language: { type: "string" } },
+            required: ["text"],
+            additionalProperties: false,
+          },
+        ],
+        description: "Words, or { text, vector?, language? } with language as a BCP 47 tag such as de.",
+      },
+      request: {
+        type: "object",
+        properties: {
+          filters: query.properties.filters,
+          offset: query.properties.offset,
+          limit: query.properties.limit,
+          projection: query.properties.projection,
+          lexical: {
+            type: "object",
+            properties: {
+              prefix: { type: "boolean" },
+              fuzzy: { anyOf: [{ type: "boolean" }, { type: "integer", minimum: 0, maximum: 2 }] },
+              operator: { type: "string", enum: ["any", "all"] },
+            },
+            additionalProperties: false,
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     ["request"],
   );
   const key = {

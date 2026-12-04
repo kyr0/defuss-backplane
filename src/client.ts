@@ -6,7 +6,7 @@ import { createRpcContext } from "defuss-rpc/client";
 import { proxyPlugin } from "defuss-serve/plugins";
 import type { Document, NewDocument } from "defuss-db";
 import type { CacheResult } from "./cache/cache.js";
-import type { DbSchema, InputRow, MongoFind, Query, Row } from "./db/db.js";
+import type { DbSchema, InputRow, MongoFind, Query, Row, SearchHit, SearchIndexDefinition, SearchQuery, SearchRequest } from "./db/db.js";
 import type {
   VfsDownload,
   VfsHead,
@@ -65,7 +65,7 @@ export type {
 export type { CacheResult } from "./cache/cache.js";
 export type { LogEntry, LogPage, LogReadRequest, LogScope } from "./logs/logs.js";
 export type { LogLevel, LogRecord } from "defuss-logs";
-export type { Row, InputRow, Query, MongoFind, DbSchema } from "./db/db.js";
+export type { Row, InputRow, Query, MongoFind, DbSchema, SearchHit, SearchIndexDefinition, SearchQuery, SearchRequest } from "./db/db.js";
 export type {
   VfsDownload,
   VfsHead,
@@ -336,6 +336,18 @@ export async function connectBackplane(options: {
             replace: (id: T["id"], doc: Omit<T, "id">, options?: WriteOptions) => run(rpc.db.replace(scope, id, doc as Record<string, unknown>, options)),
             /** The collection's JSON Schema, inferred from up to `sample` documents spread over it. */
             schema: (request: { sample?: number } = {}) => run(rpc.db.schema(scope, request)) as Promise<DbSchema>,
+            /** The bucket's full-text, vector and hybrid search indexes. */
+            searchIndexes: () => run(rpc.db.searchIndexes(scope)) as Promise<SearchIndexDefinition[]>,
+            /** Creates a search index, which follows every write from then on; the same definition again changes nothing. */
+            createSearchIndex: (definition: SearchIndexDefinition) => run(rpc.db.createSearchIndex(scope, definition)),
+            dropSearchIndex: (index: string) => run(rpc.db.dropSearchIndex(scope, index)),
+            /** The ranked hits of `query` in `index`; a vector or hybrid index needs `query.vector`. */
+            search: (index: string, query: SearchQuery, request: SearchRequest = {}) =>
+              run(rpc.db.search(scope, index, query, request)) as Promise<{
+                kind: SearchIndexDefinition["kind"];
+                candidates: number;
+                hits: (Omit<SearchHit, "id" | "document"> & { id: T["id"]; document: Partial<T> })[];
+              }>,
           };
         },
         /** One scheduler queue. It is also a defuss-scheduler WorkerPort, so `startWorker` accepts it, in this process

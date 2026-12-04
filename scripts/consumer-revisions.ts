@@ -61,7 +61,7 @@ export async function checkRevisions({
   for (const t of tools) {
     assert.equal(
       t.annotations?.readOnlyHint,
-      /\.(?:get|getVersioned|query|head|list|read|getRun|listRuns|scheduleHistory|runHistory|status|members|listApiKeys|getJob|count|apps|tenants|buckets|find|schema|rooms|inspect)$/.test(t.name),
+      /\.(?:get|getVersioned|query|head|list|read|getRun|listRuns|scheduleHistory|runHistory|status|members|listApiKeys|getJob|count|apps|tenants|buckets|find|schema|rooms|inspect|search|searchIndexes)$/.test(t.name),
     );
     assert.equal(
       t.annotations?.destructiveHint,
@@ -71,6 +71,7 @@ export async function checkRevisions({
         "db.update",
         "db.replace",
         "db.delete",
+        "db.dropSearchIndex",
         "vfs.put",
         "vfs.delete",
         "scheduler.update",

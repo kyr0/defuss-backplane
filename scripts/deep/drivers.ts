@@ -55,6 +55,10 @@ export interface Ops {
     find(request?: Any): Promise<{ rows: Any[] }>;
     replace(id: unknown, document: Any, options?: WriteOptions): Promise<boolean>;
     schema(request?: Any): Promise<Any>;
+    searchIndexes(): Promise<Any[]>;
+    createSearchIndex(definition: Any): Promise<Any>;
+    dropSearchIndex(index: string): Promise<Any>;
+    search(index: string, query: string | Any, request?: Any): Promise<{ kind: string; candidates: number; hits: Any[] }>;
   };
   vfs(bucket: string): {
     put(key: string, data: string | Uint8Array, options?: WriteOptions): Promise<Any>;
@@ -183,6 +187,11 @@ export function mcpOps(agent: Client, app: string, tenant: string): Ops {
         find: async (request) => (await dson("db.find", { scope, ...(request ? { request } : {}) })) as { rows: Any[] },
         replace: async (id, document, o) => (await tool("db.replace", { scope, id: bigTag(id), document, ...opts(o) })) as boolean,
         schema: async (request) => (await dson("db.schema", { scope, ...(request ? { request } : {}) })) as Any,
+        searchIndexes: async () => (await dson("db.searchIndexes", { scope })) as Any[],
+        createSearchIndex: async (definition) => (await tool("db.createSearchIndex", { scope, definition })) as Any,
+        dropSearchIndex: async (index) => (await tool("db.dropSearchIndex", { scope, index })) as Any,
+        search: async (index, query, request) =>
+          (await dson("db.search", { scope, index, query, ...(request ? { request } : {}) })) as { kind: string; candidates: number; hits: Any[] },
       };
     },
     vfs(bucket) {

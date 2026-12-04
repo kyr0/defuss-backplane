@@ -8,6 +8,8 @@ Added the Hetzner deployment in `infra/`: `make deploy` provisions one VM and re
 
 Added app aliases: `auth.configure` takes `origins`, the exact origins an app is served under, and `forwardedHops: 1` for an app behind one more proxy that overwrites the forwarding fields. `auth.status` reports both, app images carry them, and the console's sign-in form edits the whole list. A saved registration that no longer reads leaves its app unconfigured, with a warning, instead of opening it. linear-clone reads `PUBLIC_ORIGINS` and `TRUST_LOOPBACK_PROXY`, serves every listed hostname, and ships its language flags instead of loading them from a CDN.
 
+Added search: `db.createSearchIndex`, `db.search`, `db.searchIndexes` and `db.dropSearchIndex` rank a bucket's documents by words, by meaning or both with defuss-db's lexical, vector and hybrid indexes, over RPC and MCP. An index follows every write; the app supplies the vectors.
+
 Added member management: `auth.setStatus(subjectId, "disabled" | "active")` switches a member's account off and on, ending its sign-ins at once. linear-clone's `bun run members` creates, disables, enables, resets the password of and lists members, locally or with `--remote` on the Hetzner deployment through the new `infra/deploy admin APP COMMAND...`. linear-clone's `admin.ts member` now takes a subcommand: `member create <email> <person> [name]` replaces `member <email> <person> [name]`.
 
 Added `examples/webrtc-signaling`: a signaling server that answers like defuss-webrtc's reference server at the root of its own origin, on the backplane's rooms, deployable as an app of the Hetzner deployment. defuss-webrtc's conformance suite passes against its bundle in the gate.

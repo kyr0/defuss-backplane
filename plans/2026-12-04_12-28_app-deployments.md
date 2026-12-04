@@ -109,12 +109,20 @@ flowchart LR
 
 **Uploads.** Artifacts stream like app images through an admin route (`src/apps/routes.ts` is the pattern) with a digest check, not as one RPC body.
 
-## Decisions for the human
+## Decisions (human, 2026-12-04)
 
-1. **GitHub source.** Recommended: deploy artifacts that CI builds, as release assets with `SHA256SUMS`. The backplane then never runs repository code except the app itself. The alternative, building on the host, runs the repository's build scripts with network access on the server.
-2. **MCP write tools.** `deploy.run` over MCP with admin only, as recommended, or read-only MCP with deployments through RPC and the console.
-3. **Probes.** Recommended: a schedule in the existing scheduler that calls the daemon's own loopback RPC, so CRON and run history show in the console. Fallback: an internal timer like `maintenance` in `src/daemon/server.ts:487`. M0 decides between them.
-4. **Testing the GitHub contract.** The gate allows no fakes. Either an opt-in live check against a public test repository (outside the gate), or the contract stays UNKNOWN beyond the parser tests.
+1. **GitHub source:** deploy artifacts that CI builds, as release assets with `SHA256SUMS`. The backplane never builds a repository.
+2. **MCP write tools:** `deploy.run` and `deploy.rollback` are allowed over MCP for admins, which includes local agent bots: those are always admins.
+3. **Probes:** a schedule in the backplane's own scheduler, so CRON and run history show in the console. M0 confirms that a callback can call the daemon itself.
+4. **GitHub contract:** parser tests only.
+
+**Provenance (new requirement).** Every deployment logs who triggered it. The same holds for sign-in events: login, logout, a password change or reset, a status change, and members and API keys added or removed. Later security features build on these lines.
+
+- VERIFIED: defuss-auth keeps an audit trail (`listAudit`, `deliverAudit`), whose rows are table changes (`insert`, `put` or `delete` with `before` and `after`, `actorId` and `tenantId`), not named events.
+- HYPOTHESIS: each event above is one recognisable change; for example, a login inserts a session and a reset puts a credential. Falsifier: M-audit's probe finds an event with no single change, or a change that cannot be told apart.
+- Values such as hashes and tokens are never logged; only the event, the subject, the actor, the tenant and the time are.
+
+**Demonstration app.** defuss-notes (`github.com/kyr0/defuss-notes`), served at `notes.dfs-tech.de`, is the first app deployed from GitHub release assets (see its own plan).
 
 ## Milestones
 
@@ -123,6 +131,11 @@ flowchart LR
   - (b) Can a scheduler callback call the daemon's own loopback RPC with the callback token as its credential?
 
   Results update this plan: transport (Bun egress or Node on the VM) and decision 3.
+- [ ] **M-audit Sign-in and deployment provenance.**
+  - The daemon delivers each app's defuss-auth audit rows (`deliverAudit`, resuming after the last delivered ID) into the backplane log under `{ app, tenant }`, as named events with the subject and the actor and no values.
+  - Proof:
+    - a test signs in, signs out, resets a password, disables a member and revokes a key, then reads each event once from `logs.read`;
+    - a test asserts that no line holds a password, hash or token.
 - [ ] **M1 Releases on this host, `process` executor.**
   - `src/deploy/{releases,executor,sources}.ts`, RPC `deploy.releases/run/rollback/history/instances` and `slots.set`, with log lines per step.
   - Proof, `tests/deploy.test.ts` with real daemons and real child processes:
@@ -160,7 +173,7 @@ flowchart LR
     - `scripts/e2e-admin.ts` drives the page in Chromium: instances, history, a deploy and a rollback;
     - the deep run's coverage guard runs every new RPC method and tool;
     - a packed-package consumer, `scripts/consumer-deploy.ts`, deploys a fixture app.
-- [ ] **M6 GitHub source with automatic deployment.** Needs decisions 1 and 4.
+- [ ] **M6 GitHub source with automatic deployment.** Per decisions 1 and 4.
   - `sources.ts` `github`: poll releases on a schedule, download the asset, check `SHA256SUMS`, deploy once per new revision.
   - Private repositories use a token stored like target keys.
   - Proof: parser and checksum tests, plus the contract test chosen in decision 4.

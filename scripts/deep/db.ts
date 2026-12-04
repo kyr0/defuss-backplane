@@ -92,6 +92,32 @@ export async function dbScenario({ ops, rpc, bucket, step }: Ctx) {
     assert.deepEqual([shape.sampled, shape.total], [12, 12]);
     assert.equal((shape.schema as { properties: Record<string, { type: string }> }).properties.n!.type, "integer");
   });
+  await step("search indexes rank by words, by meaning and both, follow writes, filter and project", async () => {
+    const s = ops.db(bucket + "-s");
+    const text = { fields: { title: { path: "title", weight: 3, analyzer: "en" }, body: { path: "body", analyzer: "de" } } };
+    assert.deepEqual(await s.createSearchIndex({ name: "words", kind: "lexical", text }), { name: "words", kind: "lexical" });
+    await s.createSearchIndex({ name: "meaning", kind: "vector", vector: { path: "v", dimensions: 2 } });
+    await s.createSearchIndex({ name: "both", kind: "hybrid", text, vector: { path: "v", dimensions: 2 } });
+    await rejects(s.createSearchIndex({ name: "words", kind: "vector", vector: { path: "v", dimensions: 2 } }), "ALREADY_EXISTS", 409);
+    assert.deepEqual((await s.searchIndexes()).map((i) => i.name).sort(), ["both", "meaning", "words"]);
+    await s.insert({ id: "s1", page: "a", title: "Quarterly roadmap", body: "Die Meilensteine des Quartals", v: [1, 0] });
+    await s.insert({ id: "s2", page: "b", title: "Team offsite", body: "Reise und Unterkunft", v: [0, 1] });
+    assert.deepEqual((await s.search("words", "roadmap")).hits.map((h) => h.id), ["s1"]);
+    // Search as you type: the last word's beginning, a misspelling, and every word required.
+    const typed = await s.search("words", "quarterly roadm", { lexical: { prefix: true, fuzzy: 1, operator: "all" } });
+    assert.deepEqual([typed.hits.map((h) => h.id), Object.keys(typed.hits[0]!.signals as object)], [["s1"], ["lexical"]]);
+    // German body words through the de analyzer, with the query's language named.
+    assert.deepEqual((await s.search("words", { text: "Meilenstein", language: "de" })).hits.map((h) => h.id), ["s1"]);
+    assert.deepEqual((await s.search("meaning", { text: "", vector: [0, 1] }, { limit: 1 })).hits.map((h) => h.id), ["s2"]);
+    const both = await s.search("both", { text: "offsite", vector: [0.2, 0.9] }, { limit: 2, offset: 0, projection: ["title"], filters: [{ field: "page", op: "eq", value: "b" }] });
+    assert.deepEqual([both.kind, both.hits.map((h) => h.document)], ["hybrid", [{ title: "Team offsite" }]]);
+    await s.update("s2", { title: "Team retreat" });
+    assert.deepEqual((await s.search("words", "retreat")).hits.map((h) => h.id), ["s2"]);
+    await rejects(s.search("both", "roadmap"), "INVALID_ARGUMENT", 400);
+    await rejects(s.search("none", "roadmap"), "NOT_FOUND", 404);
+    for (const name of ["words", "meaning", "both"]) assert.deepEqual(await s.dropSearchIndex(name), { dropped: true });
+    for (const id of ["s1", "s2"]) assert.equal(await s.delete(id), true);
+  });
   await step("cleanup deletes every document", async () => {
     for (const row of (await db.query({ limit: 1000 })).rows) assert.equal(await db.delete(row.id), true);
     for (const row of (await q.query({ limit: 1000 })).rows) assert.equal(await q.delete(row.id), true);
